@@ -4,6 +4,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 interface SwimApiService {
     @GET("posts")
@@ -11,6 +12,9 @@ interface SwimApiService {
 
     @GET("posts/{id}")
     suspend fun getExerciseById(@Path("id") id: Int): SwimExerciseDto
+
+    @GET("posts")
+    suspend fun getExercisesByGroup(@Query("userId") userId: Int): List<SwimExerciseDto>
 }
 
 object RetrofitClient {

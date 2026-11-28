@@ -1,6 +1,9 @@
 package com.example.swimapp.domain
 
+import kotlinx.coroutines.flow.Flow
+
 interface SwimRepository {
-    suspend fun getExercises(): List<SwimExercise>
-    suspend fun getExerciseById(id: Int): SwimExercise?
+    fun observeExercises(): Flow<List<SwimExercise>>
+    fun observeExerciseById(id: Int): Flow<SwimExercise?>
+    suspend fun refresh(): Result<Unit>
 }

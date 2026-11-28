@@ -1,9 +1,11 @@
 package com.example.swimapp.domain
 
+import kotlinx.coroutines.flow.Flow
+
 class GetExerciseByIdUseCase(
     private val repository: SwimRepository
 ) {
-    suspend operator fun invoke(id: Int): SwimExercise? {
-        return repository.getExerciseById(id)
+    operator fun invoke(id: Int): Flow<SwimExercise?> {
+        return repository.observeExerciseById(id)
     }
 }
