@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.map
 
 class SwimRepositoryImpl(
     private val dao: SwimExerciseDao,
-    private val apiService: SwimApiService = RetrofitClient.apiService
+    private val apiService: SwimApiService
 ) : SwimRepository {
 
     override fun observeExercises(): Flow<List<SwimExercise>> {
