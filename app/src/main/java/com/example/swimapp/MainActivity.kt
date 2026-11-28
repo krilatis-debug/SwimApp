@@ -1,6 +1,5 @@
 package com.example.swimapp
 
-import android.content.Context
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -41,22 +40,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.swimapp.data.AppDatabase
-import com.example.swimapp.data.SwimRepositoryImpl
 import com.example.swimapp.domain.GetExerciseByIdUseCase
 import com.example.swimapp.domain.GetExercisesUseCase
 import com.example.swimapp.domain.RefreshExercisesUseCase
 import com.example.swimapp.domain.SwimExercise
-import com.example.swimapp.domain.SwimRepository
 import com.example.swimapp.ui.theme.SwimAppTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +58,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.koin.androidx.compose.koinViewModel
 
 data class ExercisesUiState(
     val exercises: List<SwimExercise> = emptyList(),
@@ -152,21 +147,6 @@ class SwimExercisesViewModel(
     }
 }
 
-class SwimViewModelFactory(context: Context) : ViewModelProvider.Factory {
-    private val appContext = context.applicationContext
-
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        val database = AppDatabase.getInstance(appContext)
-        val repository: SwimRepository = SwimRepositoryImpl(database.swimExerciseDao())
-        return SwimExercisesViewModel(
-            getExercisesUseCase = GetExercisesUseCase(repository),
-            getExerciseByIdUseCase = GetExerciseByIdUseCase(repository),
-            refreshExercisesUseCase = RefreshExercisesUseCase(repository)
-        ) as T
-    }
-}
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,11 +160,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SwimAppNavigation() {
-    val context = LocalContext.current
-    val exercisesViewModel: SwimExercisesViewModel = viewModel(
-        factory = SwimViewModelFactory(context)
-    )
+fun SwimAppNavigation(
+    exercisesViewModel: SwimExercisesViewModel = koinViewModel()
+) {
     val navController = rememberNavController()
 
     NavHost(
@@ -236,7 +214,7 @@ fun SwimExercisesScreen(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("SwimApp — Вправи (Offline-first)") }
+                title = { Text("SwimApp — Вправи (Koin DI)") }
             )
         }
     ) { innerPadding ->
