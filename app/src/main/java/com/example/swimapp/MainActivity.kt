@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -62,7 +63,8 @@ data class ExercisesUiState(
     val exercises: List<SwimExercise> = emptyList(),
     val selectedExercise: SwimExercise? = null,
     val searchQuery: String = "",
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
 )
 
 class SwimExercisesViewModel(
@@ -80,14 +82,20 @@ class SwimExercisesViewModel(
         loadExercises()
     }
 
-    private fun loadExercises() {
+    fun loadExercises() {
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val loaded = getExercisesUseCase()
             cachedExercises = loaded
             _uiState.update { currentState ->
                 currentState.copy(
                     exercises = filterExercises(loaded, currentState.searchQuery),
-                    isLoading = false
+                    isLoading = false,
+                    errorMessage = if (loaded.isEmpty()) {
+                        "Помилка завантаження даних. Перевірте підключення до інтернету."
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -189,7 +197,7 @@ fun SwimExercisesScreen(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("SwimApp — Вправи") }
+                title = { Text("SwimApp — Вправи (API)") }
             )
         }
     ) { innerPadding ->
@@ -209,75 +217,107 @@ fun SwimExercisesScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (uiState.exercises.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Вправ за вашим запитом не знайдено",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(uiState.exercises, key = { it.id }) { exercise ->
-                        Card(
-                            onClick = { onExerciseClick(exercise.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp)
+
+                uiState.errorMessage != null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = uiState.errorMessage ?: "",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = { viewModel.loadExercises() }) {
+                                Text("Спробувати знову")
+                            }
+                        }
+                    }
+                }
+
+                uiState.exercises.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Вправ за вашим запитом не знайдено",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(uiState.exercises, key = { it.id }) { exercise ->
+                            Card(
+                                onClick = { onExerciseClick(exercise.id) },
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.padding(16.dp)
                                 ) {
-                                    Text(
-                                        text = exercise.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = exercise.style.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Text(
-                                    text = exercise.description,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${exercise.distanceMeters} м • ${exercise.difficulty.title}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Button(
-                                        onClick = {
-                                            Toast.makeText(
-                                                context,
-                                                "Додано в план: ${exercise.name}",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("У план")
+                                        Text(
+                                            text = exercise.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = exercise.style.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+
+                                    Text(
+                                        text = exercise.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2
+                                    )
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${exercise.distanceMeters} м • ${exercise.difficulty.title}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Button(
+                                            onClick = {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Додано в план: ${exercise.name}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        ) {
+                                            Text("У план")
+                                        }
                                     }
                                 }
                             }
