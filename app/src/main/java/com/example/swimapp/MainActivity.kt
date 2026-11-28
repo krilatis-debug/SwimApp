@@ -1,5 +1,6 @@
 package com.example.swimapp
 
+import android.content.Context
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,12 +50,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.swimapp.data.AppDatabase
 import com.example.swimapp.data.SwimRepositoryImpl
 import com.example.swimapp.domain.GetExerciseByIdUseCase
 import com.example.swimapp.domain.GetExercisesUseCase
+import com.example.swimapp.domain.RefreshExercisesUseCase
 import com.example.swimapp.domain.SwimExercise
 import com.example.swimapp.domain.SwimRepository
 import com.example.swimapp.ui.theme.SwimAppTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,35 +70,49 @@ data class ExercisesUiState(
     val selectedExercise: SwimExercise? = null,
     val searchQuery: String = "",
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val syncErrorMessage: String? = null
 )
 
 class SwimExercisesViewModel(
-    repository: SwimRepository = SwimRepositoryImpl(),
-    private val getExercisesUseCase: GetExercisesUseCase = GetExercisesUseCase(repository),
-    private val getExerciseByIdUseCase: GetExerciseByIdUseCase = GetExerciseByIdUseCase(repository)
+    private val getExercisesUseCase: GetExercisesUseCase,
+    private val getExerciseByIdUseCase: GetExerciseByIdUseCase,
+    private val refreshExercisesUseCase: RefreshExercisesUseCase
 ) : ViewModel() {
 
     private var cachedExercises: List<SwimExercise> = emptyList()
+    private var detailJob: Job? = null
 
     private val _uiState = MutableStateFlow(ExercisesUiState(isLoading = true))
     val uiState: StateFlow<ExercisesUiState> = _uiState.asStateFlow()
 
     init {
-        loadExercises()
+        observeLocalExercises()
+        refreshExercises()
     }
 
-    fun loadExercises() {
+    private fun observeLocalExercises() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val loaded = getExercisesUseCase()
-            cachedExercises = loaded
+            getExercisesUseCase().collect { localList ->
+                cachedExercises = localList
+                _uiState.update { currentState ->
+                    currentState.copy(
+                        exercises = filterExercises(localList, currentState.searchQuery),
+                        isLoading = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshExercises() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = cachedExercises.isEmpty(), syncErrorMessage = null) }
+            val result = refreshExercisesUseCase()
             _uiState.update { currentState ->
                 currentState.copy(
-                    exercises = filterExercises(loaded, currentState.searchQuery),
                     isLoading = false,
-                    errorMessage = if (loaded.isEmpty()) {
-                        "Помилка завантаження даних. Перевірте підключення до інтернету."
+                    syncErrorMessage = if (result.isFailure) {
+                        "Немає з'єднання. Показано збережені дані"
                     } else {
                         null
                     }
@@ -111,13 +131,15 @@ class SwimExercisesViewModel(
     }
 
     fun selectExerciseById(id: Int?) {
+        detailJob?.cancel()
         if (id == null) {
             _uiState.update { it.copy(selectedExercise = null) }
             return
         }
-        viewModelScope.launch {
-            val exercise = getExerciseByIdUseCase(id)
-            _uiState.update { it.copy(selectedExercise = exercise) }
+        detailJob = viewModelScope.launch {
+            getExerciseByIdUseCase(id).collect { exercise ->
+                _uiState.update { it.copy(selectedExercise = exercise) }
+            }
         }
     }
 
@@ -127,6 +149,21 @@ class SwimExercisesViewModel(
             exercise.name.contains(query, ignoreCase = true) ||
                     exercise.style.title.contains(query, ignoreCase = true)
         }
+    }
+}
+
+class SwimViewModelFactory(context: Context) : ViewModelProvider.Factory {
+    private val appContext = context.applicationContext
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        val database = AppDatabase.getInstance(appContext)
+        val repository: SwimRepository = SwimRepositoryImpl(database.swimExerciseDao())
+        return SwimExercisesViewModel(
+            getExercisesUseCase = GetExercisesUseCase(repository),
+            getExerciseByIdUseCase = GetExerciseByIdUseCase(repository),
+            refreshExercisesUseCase = RefreshExercisesUseCase(repository)
+        ) as T
     }
 }
 
@@ -143,9 +180,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SwimAppNavigation(
-    exercisesViewModel: SwimExercisesViewModel = viewModel()
-) {
+fun SwimAppNavigation() {
+    val context = LocalContext.current
+    val exercisesViewModel: SwimExercisesViewModel = viewModel(
+        factory = SwimViewModelFactory(context)
+    )
     val navController = rememberNavController()
 
     NavHost(
@@ -188,7 +227,7 @@ fun SwimAppNavigation(
 @Composable
 fun SwimExercisesScreen(
     onExerciseClick: (Int) -> Unit,
-    viewModel: SwimExercisesViewModel = viewModel()
+    viewModel: SwimExercisesViewModel
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -197,7 +236,7 @@ fun SwimExercisesScreen(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("SwimApp — Вправи (API)") }
+                title = { Text("SwimApp — Вправи (Offline-first)") }
             )
         }
     ) { innerPadding ->
@@ -215,10 +254,38 @@ fun SwimExercisesScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (uiState.syncErrorMessage != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.syncErrorMessage ?: "",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.refreshExercises() }) {
+                            Text("Оновити")
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             when {
-                uiState.isLoading -> {
+                uiState.isLoading && uiState.exercises.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -227,33 +294,21 @@ fun SwimExercisesScreen(
                     }
                 }
 
-                uiState.errorMessage != null -> {
+                uiState.exercises.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = uiState.errorMessage ?: "",
+                                text = "Немає збережених вправ",
                                 style = MaterialTheme.typography.bodyLarge
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(onClick = { viewModel.loadExercises() }) {
-                                Text("Спробувати знову")
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(onClick = { viewModel.refreshExercises() }) {
+                                Text("Завантажити")
                             }
                         }
-                    }
-                }
-
-                uiState.exercises.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Вправ за вашим запитом не знайдено",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
                     }
                 }
 
