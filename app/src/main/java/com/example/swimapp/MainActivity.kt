@@ -31,20 +31,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.swimapp.ui.theme.SwimAppTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class SwimStyle(val title: String) {
     FREESTYLE("Кроль"),
@@ -72,90 +76,124 @@ data class SwimExercise(
     val techniqueTips: String
 )
 
-sealed class ExerciseUiState {
-    data object Empty : ExerciseUiState()
-    data class Content(val exercises: List<SwimExercise>) : ExerciseUiState()
-}
-
-val sampleExercises = listOf(
-    SwimExercise(
-        id = 1,
-        name = "Розминка вільним стилем",
-        style = SwimStyle.FREESTYLE,
-        distanceMeters = 200,
-        durationMinutes = 6,
-        difficulty = Difficulty.BEGINNER,
-        equipment = "Окуляри, шапочка",
-        description = "Спокійне плавання з акцентом на рівне дихання та довгий гребок.",
-        techniqueTips = "Виконуйте вдих на кожен третій гребок, не піднімайте голову високо над водою та повністю витягуйте руку вперед перед початком захвату."
-    ),
-    SwimExercise(
-        id = 2,
-        name = "Робота ніг з дошкою",
-        style = SwimStyle.FREESTYLE,
-        distanceMeters = 150,
-        durationMinutes = 5,
-        difficulty = Difficulty.BEGINNER,
-        equipment = "Дошка для плавання",
-        description = "Відпрацювання частого й рівномірного удару ногами від стегна.",
-        techniqueTips = "Тримайте руки на передньому краї дошки, коліна майже прямі, носки відтягнуті. Рух починається від стегна, а не від коліна."
-    ),
-    SwimExercise(
-        id = 3,
-        name = "Ковзання та гребок брасом",
-        style = SwimStyle.BREASTSTROKE,
-        distanceMeters = 200,
-        durationMinutes = 7,
-        difficulty = Difficulty.INTERMEDIATE,
-        equipment = "Окуляри, шапочка",
-        description = "Контроль фази ковзання після кожного поштовху ногами.",
-        techniqueTips = "Після поштовху ногами витягніть руки вперед і витримайте паузу 1–2 секунди, щоб максимально використати інерцію ковзання."
-    ),
-    SwimExercise(
-        id = 4,
-        name = "Плавання на спині однією рукою",
-        style = SwimStyle.BACKSTROKE,
-        distanceMeters = 100,
-        durationMinutes = 4,
-        difficulty = Difficulty.BEGINNER,
-        equipment = "Окуляри, шапочка",
-        description = "Вправа на баланс корпусу та правильний пронос руки над водою.",
-        techniqueTips = "Одна рука витягнута вздовж тіла, інша виконує повний цикл гребка. Погляд спрямований вертикально вгору, підборіддя не притискати до грудей."
-    ),
-    SwimExercise(
-        id = 5,
-        name = "Хвиля дельфіном на грудях",
-        style = SwimStyle.BUTTERFLY,
-        distanceMeters = 100,
-        durationMinutes = 5,
-        difficulty = Difficulty.ADVANCED,
-        equipment = "Ласти (за бажанням)",
-        description = "Відпрацювання хвилеподібного руху корпусом без роботи руками.",
-        techniqueTips = "Рух починається від грудної клітки та переходить у таз і стопи. Виконуйте два удари ногами на один цикл дихання."
-    ),
-    SwimExercise(
-        id = 6,
-        name = "Інтервальний спринт 4×50 м",
-        style = SwimStyle.FREESTYLE,
-        distanceMeters = 200,
-        durationMinutes = 8,
-        difficulty = Difficulty.ADVANCED,
-        equipment = "Окуляри, секундомір",
-        description = "Швидкі відрізки з відпочинком 20 секунд між серіями.",
-        techniqueTips = "Підтримуйте високий темп гребків на перших 25 метрах і контролюйте потужне відштовхування від бортика після повороту."
-    ),
-    SwimExercise(
-        id = 7,
-        name = "Зміна стилів 4×50 м",
-        style = SwimStyle.MEDLEY,
-        distanceMeters = 200,
-        durationMinutes = 8,
-        difficulty = Difficulty.INTERMEDIATE,
-        equipment = "Окуляри, шапочка",
-        description = "Послідовне чергування батерфляю, спини, брасу та кролю.",
-        techniqueTips = "Слідкуйте за плавним переходом між стилями на поворотах і зберігайте рівномірний розподіл сил на всю дистанцію."
-    )
+data class ExercisesUiState(
+    val exercises: List<SwimExercise> = emptyList(),
+    val searchQuery: String = "",
+    val isLoading: Boolean = false
 )
+
+class SwimExercisesViewModel : ViewModel() {
+
+    private val allExercises = listOf(
+        SwimExercise(
+            id = 1,
+            name = "Розминка вільним стилем",
+            style = SwimStyle.FREESTYLE,
+            distanceMeters = 200,
+            durationMinutes = 6,
+            difficulty = Difficulty.BEGINNER,
+            equipment = "Окуляри, шапочка",
+            description = "Спокійне плавання з акцентом на рівне дихання та довгий гребок.",
+            techniqueTips = "Виконуйте вдих на кожен третій гребок, не піднімайте голову високо над водою та повністю витягуйте руку вперед перед початком захвату."
+        ),
+        SwimExercise(
+            id = 2,
+            name = "Робота ніг з дошкою",
+            style = SwimStyle.FREESTYLE,
+            distanceMeters = 150,
+            durationMinutes = 5,
+            difficulty = Difficulty.BEGINNER,
+            equipment = "Дошка для плавання",
+            description = "Відпрацювання частого й рівномірного удару ногами від стегна.",
+            techniqueTips = "Тримайте руки на передньому краї дошки, коліна майже прямі, носки відтягнуті. Рух починається від стегна, а не від коліна."
+        ),
+        SwimExercise(
+            id = 3,
+            name = "Ковзання та гребок брасом",
+            style = SwimStyle.BREASTSTROKE,
+            distanceMeters = 200,
+            durationMinutes = 7,
+            difficulty = Difficulty.INTERMEDIATE,
+            equipment = "Окуляри, шапочка",
+            description = "Контроль фази ковзання після кожного поштовху ногами.",
+            techniqueTips = "Після поштовху ногами витягніть руки вперед і витримайте паузу 1–2 секунди, щоб максимально використати інерцію ковзання."
+        ),
+        SwimExercise(
+            id = 4,
+            name = "Плавання на спині однією рукою",
+            style = SwimStyle.BACKSTROKE,
+            distanceMeters = 100,
+            durationMinutes = 4,
+            difficulty = Difficulty.BEGINNER,
+            equipment = "Окуляри, шапочка",
+            description = "Вправа на баланс корпусу та правильний пронос руки над водою.",
+            techniqueTips = "Одна рука витягнута вздовж тіла, інша виконує повний цикл гребка. Погляд спрямований вертикально вгору, підборіддя не притискати до грудей."
+        ),
+        SwimExercise(
+            id = 5,
+            name = "Хвиля дельфіном на грудях",
+            style = SwimStyle.BUTTERFLY,
+            distanceMeters = 100,
+            durationMinutes = 5,
+            difficulty = Difficulty.ADVANCED,
+            equipment = "Ласти (за бажанням)",
+            description = "Відпрацювання хвилеподібного руху корпусом без роботи руками.",
+            techniqueTips = "Рух починається від грудної клітки та переходить у таз і стопи. Виконуйте два удари ногами на один цикл дихання."
+        ),
+        SwimExercise(
+            id = 6,
+            name = "Інтервальний спринт 4×50 м",
+            style = SwimStyle.FREESTYLE,
+            distanceMeters = 200,
+            durationMinutes = 8,
+            difficulty = Difficulty.ADVANCED,
+            equipment = "Окуляри, секундомір",
+            description = "Швидкі відрізки з відпочинком 20 секунд між серіями.",
+            techniqueTips = "Підтримуйте високий темп гребків на перших 25 метрах і контролюйте потужне відштовхування від бортика після повороту."
+        ),
+        SwimExercise(
+            id = 7,
+            name = "Зміна стилів 4×50 м",
+            style = SwimStyle.MEDLEY,
+            distanceMeters = 200,
+            durationMinutes = 8,
+            difficulty = Difficulty.INTERMEDIATE,
+            equipment = "Окуляри, шапочка",
+            description = "Послідовне чергування батерфляю, спини, брасу та кролю.",
+            techniqueTips = "Слідкуйте за плавним переходом між стилями на поворотах і зберігайте рівномірний розподіл сил на всю дистанцію."
+        )
+    )
+
+    private val _uiState = MutableStateFlow(
+        ExercisesUiState(
+            exercises = allExercises,
+            searchQuery = "",
+            isLoading = false
+        )
+    )
+    val uiState: StateFlow<ExercisesUiState> = _uiState.asStateFlow()
+
+    fun onSearchQueryChange(newQuery: String) {
+        val filtered = if (newQuery.isBlank()) {
+            allExercises
+        } else {
+            allExercises.filter { exercise ->
+                exercise.name.contains(newQuery, ignoreCase = true) ||
+                        exercise.style.title.contains(newQuery, ignoreCase = true)
+            }
+        }
+        _uiState.update { currentState ->
+            currentState.copy(
+                exercises = filtered,
+                searchQuery = newQuery
+            )
+        }
+    }
+
+    fun getExerciseById(id: Int?): SwimExercise? {
+        return allExercises.find { it.id == id }
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -170,7 +208,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SwimAppNavigation() {
+fun SwimAppNavigation(
+    exercisesViewModel: SwimExercisesViewModel = viewModel()
+) {
     val navController = rememberNavController()
 
     NavHost(
@@ -179,10 +219,10 @@ fun SwimAppNavigation() {
     ) {
         composable("list") {
             SwimExercisesScreen(
-                exercises = sampleExercises,
                 onExerciseClick = { id ->
                     navController.navigate("details/$id")
-                }
+                },
+                viewModel = exercisesViewModel
             )
         }
 
@@ -193,7 +233,7 @@ fun SwimAppNavigation() {
             )
         ) { backStackEntry ->
             val itemId = backStackEntry.arguments?.getInt("itemId")
-            val selectedExercise = sampleExercises.find { it.id == itemId }
+            val selectedExercise = exercisesViewModel.getExerciseById(itemId)
 
             ExerciseDetailScreen(
                 exercise = selectedExercise,
@@ -208,22 +248,11 @@ fun SwimAppNavigation() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwimExercisesScreen(
-    exercises: List<SwimExercise>,
-    onExerciseClick: (Int) -> Unit
+    onExerciseClick: (Int) -> Unit,
+    viewModel: SwimExercisesViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    var searchQuery by remember { mutableStateOf("") }
-
-    val filteredExercises = exercises.filter { exercise ->
-        exercise.name.contains(searchQuery, ignoreCase = true) ||
-                exercise.style.title.contains(searchQuery, ignoreCase = true)
-    }
-
-    val uiState: ExerciseUiState = if (filteredExercises.isEmpty()) {
-        ExerciseUiState.Empty
-    } else {
-        ExerciseUiState.Content(filteredExercises)
-    }
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -240,8 +269,8 @@ fun SwimExercisesScreen(
                 .padding(horizontal = 16.dp)
         ) {
             OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
+                value = uiState.searchQuery,
+                onValueChange = { viewModel.onSearchQueryChange(it) },
                 label = { Text("Пошук за назвою або стилем") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -249,79 +278,75 @@ fun SwimExercisesScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            when (uiState) {
-                is ExerciseUiState.Empty -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Вправ за вашим запитом не знайдено",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
+            if (uiState.exercises.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Вправ за вашим запитом не знайдено",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
                 }
-
-                is ExerciseUiState.Content -> {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(uiState.exercises, key = { it.id }) { exercise ->
-                            Card(
-                                onClick = { onExerciseClick(exercise.id) },
-                                modifier = Modifier.fillMaxWidth()
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(uiState.exercises, key = { it.id }) { exercise ->
+                        Card(
+                            onClick = { onExerciseClick(exercise.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = exercise.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = exercise.style.title,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.height(6.dp))
-
                                     Text(
-                                        text = exercise.description,
-                                        style = MaterialTheme.typography.bodyMedium
+                                        text = exercise.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    Text(
+                                        text = exercise.style.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
 
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "${exercise.distanceMeters} м • ${exercise.difficulty.title}",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        Button(
-                                            onClick = {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Додано в план: ${exercise.name}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        ) {
-                                            Text("У план")
+                                Text(
+                                    text = exercise.description,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${exercise.distanceMeters} м • ${exercise.difficulty.title}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Button(
+                                        onClick = {
+                                            Toast.makeText(
+                                                context,
+                                                "Додано в план: ${exercise.name}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
+                                    ) {
+                                        Text("У план")
                                     }
                                 }
                             }
