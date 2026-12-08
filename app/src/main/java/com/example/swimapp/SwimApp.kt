@@ -2,7 +2,7 @@ package com.example.swimapp
 
 import android.app.Application
 import com.example.swimapp.di.dbModule
-import com.example.swimapp.di.networkModule
+import com.example.swimapp.di.firebaseModule
 import com.example.swimapp.di.repositoryModule
 import com.example.swimapp.di.viewModelModule
 import org.koin.android.ext.koin.androidContext
@@ -14,7 +14,7 @@ class SwimApp : Application() {
         startKoin {
             androidContext(this@SwimApp)
             modules(
-                networkModule,
+                firebaseModule,
                 dbModule,
                 repositoryModule,
                 viewModelModule
