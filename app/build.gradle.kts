@@ -66,4 +66,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-database")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material")
+    implementation("com.github.skydoves:landscapist-coil3:2.4.7")
 }
