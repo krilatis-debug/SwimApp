@@ -5,28 +5,43 @@ import com.example.swimapp.domain.SwimExercise
 import com.example.swimapp.domain.SwimStyle
 
 data class SwimExerciseDto(
-    val id: Int,
-    val userId: Int,
-    val title: String,
-    val body: String
+    val id: Int = 0,
+    val name: String = "",
+    val style: String = "FREESTYLE",
+    val styleTitle: String = "",
+    val difficulty: String = "BEGINNER",
+    val difficultyTitle: String = "",
+    val distanceMeters: Int = 0,
+    val durationMinutes: Int = 0,
+    val equipment: String = "",
+    val description: String = "",
+    val steps: List<String> = emptyList(),
+    val commonMistakes: String = ""
 )
 
 fun SwimExerciseDto.toEntity(): SwimExerciseEntity {
-    val styles = SwimStyle.entries
-    val difficulties = Difficulty.entries
-    val style = styles[(id - 1) % styles.size]
-    val difficulty = difficulties[(id - 1) % difficulties.size]
+    val formattedSteps = steps.mapIndexed { index, step -> "${index + 1}. $step" }
+        .joinToString("\n")
+    val tips = buildString {
+        if (formattedSteps.isNotEmpty()) append(formattedSteps)
+        if (commonMistakes.isNotBlank()) {
+            if (isNotEmpty()) append("\n\n")
+            append("Типові помилки: $commonMistakes")
+        }
+    }.ifBlank {
+        "Контролюйте рівне дихання, положення корпусу у воді та довгий ефективний гребок."
+    }
 
     return SwimExerciseEntity(
         id = id,
-        name = title.replaceFirstChar { it.uppercase() },
-        styleName = style.name,
-        distanceMeters = 100 + ((id % 4) * 50),
-        durationMinutes = 4 + (id % 5),
-        difficultyName = difficulty.name,
-        equipment = if (id % 2 == 0) "Дошка для плавання, окуляри" else "Окуляри, шапочка",
-        description = body.replace("\n", " "),
-        techniqueTips = "Контролюйте рівне дихання, положення корпусу у воді та довгий ефективний гребок на всій дистанції."
+        name = name,
+        styleName = style,
+        distanceMeters = distanceMeters,
+        durationMinutes = durationMinutes,
+        difficultyName = difficulty,
+        equipment = equipment,
+        description = description,
+        techniqueTips = tips
     )
 }
 
