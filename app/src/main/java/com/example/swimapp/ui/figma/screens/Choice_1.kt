@@ -31,20 +31,20 @@ fun Choice_1(
 			modifier = Modifier
 				.fillMaxWidth()
 				.weight(1f)
-				.padding(top = 24.dp, end = 24.dp)
+				.padding(start = 24.dp, top = 24.dp, end = 24.dp)
 				.verticalScroll(rememberScrollState())
 		) {
 			// Прогрес-бар (крок 1 з 5)
 			Row(
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
 				verticalAlignment = Alignment.CenterVertically,
 				modifier = Modifier
-					.padding(bottom = 36.dp, start = 24.dp)
+					.padding(bottom = 36.dp)
 					.fillMaxWidth()
 			) {
 				repeat(5) { stepIndex ->
 					Box(
 						modifier = Modifier
-							.padding(end = if (stepIndex < 4) 6.dp else 0.dp)
 							.clip(shape = RoundedCornerShape(2.dp))
 							.height(4.dp)
 							.weight(1f)
@@ -60,45 +60,44 @@ fun Choice_1(
 				color = Color(0xFF0F172A),
 				fontSize = 24.sp,
 				fontWeight = FontWeight.Bold,
-				modifier = Modifier.padding(bottom = 32.dp, start = 24.dp)
+				modifier = Modifier.padding(bottom = 32.dp)
 			)
 
-			// Сітка 2x3 карток цілей
+			// Сітка 2x3 однакових квадратних карток цілей
 			Column(
+				verticalArrangement = Arrangement.spacedBy(16.dp),
 				modifier = Modifier
-					.padding(bottom = 40.dp, start = 24.dp)
+					.padding(bottom = 40.dp)
 					.fillMaxWidth()
 			) {
-				goalRows.forEachIndexed { rowIndex, rowGoals ->
+				goalRows.forEach { rowGoals ->
 					Row(
-						verticalAlignment = Alignment.CenterVertically,
-						modifier = Modifier
-							.padding(bottom = if (rowIndex < goalRows.lastIndex) 16.dp else 0.dp)
-							.fillMaxWidth()
+						horizontalArrangement = Arrangement.spacedBy(16.dp),
+						modifier = Modifier.fillMaxWidth()
 					) {
-						rowGoals.forEachIndexed { colIndex, goal ->
+						rowGoals.forEach { goal ->
 							val isSelected = selectedGoal == goal
 							Column(
+								verticalArrangement = Arrangement.SpaceBetween,
 								modifier = Modifier
-									.padding(end = if (colIndex == 0 && rowGoals.size > 1) 16.dp else 0.dp)
+									.weight(1f)
+									.aspectRatio(1f)
 									.border(
 										width = 1.dp,
 										color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
 										shape = RoundedCornerShape(14.dp)
 									)
 									.clip(shape = RoundedCornerShape(14.dp))
-									.weight(1f)
 									.background(
 										color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
 									)
 									.clickable { onSelectGoal(goal) }
-									.padding(vertical = 17.dp, horizontal = 17.dp)
+									.padding(17.dp)
 							) {
 								Text(
 									text = goal.code,
 									color = Color(0xFF0066CC),
-									fontSize = 32.sp,
-									modifier = Modifier.padding(bottom = 26.dp)
+									fontSize = 32.sp
 								)
 								Text(
 									text = goal.title,
@@ -117,7 +116,7 @@ fun Choice_1(
 			Column(
 				horizontalAlignment = Alignment.CenterHorizontally,
 				modifier = Modifier
-					.padding(bottom = 28.dp, start = 24.dp)
+					.padding(bottom = 28.dp)
 					.clip(shape = RoundedCornerShape(100.dp))
 					.fillMaxWidth()
 					.background(color = Color(0xFF0066CC))
