@@ -1,0 +1,5225 @@
+﻿
+// ==================== айл: MainActivity.kt ====================
+package com.example.swimapp
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.swimapp.ui.screens.MainAppFlow
+import com.example.swimapp.ui.screens.MainViewModel
+import com.example.swimapp.ui.screens.OnboardingFlow
+import com.example.swimapp.ui.theme.SwimAppTheme
+import org.koin.androidx.compose.koinViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            SwimAppTheme {
+                SwimAppRoot()
+            }
+        }
+    }
+}
+
+@Composable
+fun SwimAppRoot(
+    viewModel: MainViewModel = koinViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    when {
+        !uiState.isProfileLoaded -> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        }
+
+        uiState.userProfile == null -> {
+            OnboardingFlow(
+                uiState = uiState,
+                viewModel = viewModel,
+                onFinished = {}
+            )
+        }
+
+        else -> {
+            MainAppFlow(
+                uiState = uiState,
+                viewModel = viewModel
+            )
+        }
+    }
+}
+
+// ==================== айл: SwimApp.kt ====================
+package com.example.swimapp
+
+import android.app.Application
+import com.example.swimapp.di.dbModule
+import com.example.swimapp.di.firebaseModule
+import com.example.swimapp.di.repositoryModule
+import com.example.swimapp.di.viewModelModule
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.startKoin
+
+class SwimApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        startKoin {
+            androidContext(this@SwimApp)
+            modules(
+                firebaseModule,
+                dbModule,
+                repositoryModule,
+                viewModelModule
+            )
+        }
+    }
+}
+
+// ==================== айл: AppDatabase.kt ====================
+package com.example.swimapp.data
+
+import androidx.room.Database
+import androidx.room.RoomDatabase
+
+@Database(
+    entities = [
+        SwimExerciseEntity::class,
+        SwimGuideEntity::class,
+        UserProfileEntity::class,
+        PlannedWorkoutEntity::class,
+        WorkoutLogEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun swimExerciseDao(): SwimExerciseDao
+    abstract fun swimTrackerDao(): SwimTrackerDao
+}
+
+// ==================== айл: SwimExerciseDao.kt ====================
+package com.example.swimapp.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SwimExerciseDao {
+    @Query("SELECT * FROM swim_exercises ORDER BY id ASC")
+    fun getAll(): Flow<List<SwimExerciseEntity>>
+
+    @Query("SELECT * FROM swim_exercises WHERE id = :id")
+    fun getById(id: Int): Flow<SwimExerciseEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(exercises: List<SwimExerciseEntity>)
+}
+
+// ==================== айл: SwimExerciseDto.kt ====================
+package com.example.swimapp.data
+
+import com.example.swimapp.domain.Difficulty
+import com.example.swimapp.domain.SwimExercise
+import com.example.swimapp.domain.SwimStyle
+
+data class SwimExerciseDto(
+    val id: Int = 0,
+    val name: String = "",
+    val style: String = "FREESTYLE",
+    val styleTitle: String = "",
+    val difficulty: String = "BEGINNER",
+    val difficultyTitle: String = "",
+    val distanceMeters: Int = 0,
+    val durationMinutes: Int = 0,
+    val equipment: String = "",
+    val description: String = "",
+    val steps: List<String> = emptyList(),
+    val commonMistakes: String = ""
+)
+
+fun SwimExerciseDto.toEntity(): SwimExerciseEntity {
+    val formattedSteps = steps.mapIndexed { index, step -> "${index + 1}. $step" }
+        .joinToString("\n")
+    val tips = buildString {
+        if (formattedSteps.isNotEmpty()) append(formattedSteps)
+        if (commonMistakes.isNotBlank()) {
+            if (isNotEmpty()) append("\n\n")
+            append("Типові помилки: $commonMistakes")
+        }
+    }.ifBlank {
+        "Контролюйте рівне дихання, положення корпусу у воді та довгий ефективний гребок."
+    }
+
+    return SwimExerciseEntity(
+        id = id,
+        name = name,
+        styleName = style,
+        distanceMeters = distanceMeters,
+        durationMinutes = durationMinutes,
+        difficultyName = difficulty,
+        equipment = equipment,
+        description = description,
+        techniqueTips = tips
+    )
+}
+
+fun SwimExerciseEntity.toDomain(): SwimExercise {
+    val style = SwimStyle.entries.find { it.name == styleName } ?: SwimStyle.FREESTYLE
+    val difficulty = Difficulty.entries.find { it.name == difficultyName } ?: Difficulty.BEGINNER
+
+    return SwimExercise(
+        id = id,
+        name = name,
+        style = style,
+        distanceMeters = distanceMeters,
+        durationMinutes = durationMinutes,
+        difficulty = difficulty,
+        equipment = equipment,
+        description = description,
+        techniqueTips = techniqueTips
+    )
+}
+
+// ==================== айл: SwimExerciseEntity.kt ====================
+package com.example.swimapp.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "swim_exercises")
+data class SwimExerciseEntity(
+    @PrimaryKey val id: Int,
+    val name: String,
+    val styleName: String,
+    val distanceMeters: Int,
+    val durationMinutes: Int,
+    val difficultyName: String,
+    val equipment: String,
+    val description: String,
+    val techniqueTips: String
+)
+
+// ==================== айл: SwimRepositoryImpl.kt ====================
+package com.example.swimapp.data
+
+import com.example.swimapp.domain.Feeling
+import com.example.swimapp.domain.GeneratePersonalPlanUseCase
+import com.example.swimapp.domain.PlannedWorkout
+import com.example.swimapp.domain.SwimExercise
+import com.example.swimapp.domain.SwimGuide
+import com.example.swimapp.domain.SwimRepository
+import com.example.swimapp.domain.SwimStyle
+import com.example.swimapp.domain.UserProfile
+import com.example.swimapp.domain.WorkoutLog
+import com.google.android.gms.tasks.Task
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.FirebaseDatabase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class SwimRepositoryImpl(
+    private val dao: SwimExerciseDao,
+    private val trackerDao: SwimTrackerDao,
+    private val firebaseDatabase: FirebaseDatabase,
+    private val planGenerator: GeneratePersonalPlanUseCase
+) : SwimRepository {
+
+    override fun observeExercises(): Flow<List<SwimExercise>> =
+        dao.getAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeExerciseById(id: Int): Flow<SwimExercise?> =
+        dao.getById(id).map { it?.toDomain() }
+
+    override suspend fun refresh(): Result<Unit> {
+        return try {
+            val exercisesSnap = firebaseDatabase.getReference("exercises").get().awaitSnapshot()
+            val remoteExercises = exercisesSnap.children.mapNotNull {
+                it.getValue(SwimExerciseDto::class.java)?.toEntity()
+            }
+            if (remoteExercises.isNotEmpty()) {
+                dao.insertAll(remoteExercises)
+            }
+
+            val guidesSnap = firebaseDatabase.getReference("guides").get().awaitSnapshot()
+            val remoteGuides = guidesSnap.children.mapNotNull {
+                it.getValue(SwimGuideDto::class.java)?.toEntity()
+            }
+            if (remoteGuides.isNotEmpty()) {
+                trackerDao.insertGuides(remoteGuides)
+            }
+
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun observeGuides(): Flow<List<SwimGuide>> =
+        trackerDao.observeGuides().map { list -> list.map { it.toDomain() } }
+
+    override fun observeUserProfile(): Flow<UserProfile?> =
+        trackerDao.observeProfile().map { it?.toDomain() }
+
+    override suspend fun saveProfileAndGeneratePlan(profile: UserProfile): Result<Unit> {
+        return try {
+            trackerDao.saveProfile(profile.toEntity())
+            var exercises = dao.getAll().first().map { it.toDomain() }
+            if (exercises.isEmpty()) {
+                refresh()
+                exercises = dao.getAll().first().map { it.toDomain() }
+            }
+            val generated = planGenerator(profile, exercises)
+            trackerDao.clearWeeklyPlan()
+            trackerDao.insertWeeklyPlan(
+                generated.map {
+                    PlannedWorkoutEntity(
+                        orderNumber = it.orderNumber,
+                        exerciseId = it.exerciseId,
+                        title = it.title,
+                        targetDistanceMeters = it.targetDistanceMeters,
+                        durationMinutes = it.durationMinutes,
+                        isCompleted = it.isCompleted
+                    )
+                }
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun observeWeeklyPlan(): Flow<List<PlannedWorkout>> =
+        trackerDao.observeWeeklyPlan().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun setWorkoutCompleted(workoutId: Int, completed: Boolean) {
+        trackerDao.updateWorkoutCompleted(workoutId, completed)
+    }
+
+    override suspend fun addExerciseToPlan(exercise: SwimExercise) {
+        val current = trackerDao.observeWeeklyPlan().first()
+        val nextOrder = (current.maxOfOrNull { it.orderNumber } ?: 0) + 1
+        trackerDao.insertWeeklyPlan(
+            listOf(
+                PlannedWorkoutEntity(
+                    orderNumber = nextOrder,
+                    exerciseId = exercise.id,
+                    title = exercise.name,
+                    targetDistanceMeters = exercise.distanceMeters,
+                    durationMinutes = exercise.durationMinutes,
+                    isCompleted = false
+                )
+            )
+        )
+    }
+
+    override fun observeWorkoutLogs(): Flow<List<WorkoutLog>> =
+        trackerDao.observeWorkoutLogs().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun addWorkoutLog(
+        title: String,
+        distanceMeters: Int,
+        durationMinutes: Int,
+        style: SwimStyle,
+        feeling: Feeling
+    ) {
+        val formatter = SimpleDateFormat("dd MMM", Locale("uk", "UA"))
+        trackerDao.insertWorkoutLog(
+            WorkoutLogEntity(
+                title = title,
+                distanceMeters = distanceMeters,
+                durationMinutes = durationMinutes,
+                styleName = style.name,
+                feelingName = feeling.name,
+                dateLabel = formatter.format(Date())
+            )
+        )
+    }
+
+    private suspend fun Task<DataSnapshot>.awaitSnapshot(): DataSnapshot =
+        suspendCancellableCoroutine { continuation ->
+            addOnSuccessListener { result ->
+                if (continuation.isActive) continuation.resume(result)
+            }
+            addOnFailureListener { exception ->
+                if (continuation.isActive) continuation.resumeWithException(exception)
+            }
+        }
+}
+
+// ==================== айл: SwimTrackerData.kt ====================
+package com.example.swimapp.data
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import com.example.swimapp.domain.Difficulty
+import com.example.swimapp.domain.Feeling
+import com.example.swimapp.domain.PauseDuration
+import com.example.swimapp.domain.PlannedWorkout
+import com.example.swimapp.domain.SwimGoal
+import com.example.swimapp.domain.SwimGuide
+import com.example.swimapp.domain.SwimStyle
+import com.example.swimapp.domain.UserProfile
+import com.example.swimapp.domain.WorkoutLog
+import kotlinx.coroutines.flow.Flow
+
+data class SwimGuideDto(
+    val id: Int = 0,
+    val title: String = "",
+    val category: String = "",
+    val levelTitle: String = "",
+    val readTimeMinutes: Int = 4,
+    val summary: String = "",
+    val keyPoints: List<String> = emptyList()
+)
+
+@Entity(tableName = "guides")
+data class SwimGuideEntity(
+    @PrimaryKey val id: Int,
+    val title: String,
+    val category: String,
+    val levelTitle: String,
+    val readTimeMinutes: Int,
+    val summary: String,
+    val keyPointsJoined: String
+)
+
+fun SwimGuideDto.toEntity() = SwimGuideEntity(
+    id = id,
+    title = title,
+    category = category,
+    levelTitle = levelTitle,
+    readTimeMinutes = readTimeMinutes,
+    summary = summary,
+    keyPointsJoined = keyPoints.joinToString("\n")
+)
+
+fun SwimGuideEntity.toDomain() = SwimGuide(
+    id = id,
+    title = title,
+    category = category,
+    levelTitle = levelTitle,
+    readTimeMinutes = readTimeMinutes,
+    summary = summary,
+    keyPoints = keyPointsJoined.split("\n").filter { it.isNotBlank() }
+)
+
+@Entity(tableName = "user_profile")
+data class UserProfileEntity(
+    @PrimaryKey val id: Int = 1,
+    val goalName: String,
+    val difficultyName: String,
+    val poolLengthMeters: Int,
+    val equipmentJoined: String,
+    val pauseDurationName: String,
+    val sessionsPerWeek: Int
+)
+
+fun UserProfile.toEntity() = UserProfileEntity(
+    id = 1,
+    goalName = goal.name,
+    difficultyName = difficulty.name,
+    poolLengthMeters = poolLengthMeters,
+    equipmentJoined = equipment.joinToString(", "),
+    pauseDurationName = pauseDuration.name,
+    sessionsPerWeek = sessionsPerWeek
+)
+
+fun UserProfileEntity.toDomain() = UserProfile(
+    goal = SwimGoal.entries.find { it.name == goalName } ?: SwimGoal.RESTORE_SKILLS,
+    difficulty = Difficulty.entries.find { it.name == difficultyName } ?: Difficulty.BEGINNER,
+    poolLengthMeters = poolLengthMeters,
+    equipment = equipmentJoined.split(", ").filter { it.isNotBlank() },
+    pauseDuration = PauseDuration.entries.find { it.name == pauseDurationName }
+        ?: PauseDuration.ONE_TO_SIX_MONTHS,
+    sessionsPerWeek = sessionsPerWeek
+)
+
+@Entity(tableName = "planned_workouts")
+data class PlannedWorkoutEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val orderNumber: Int,
+    val exerciseId: Int,
+    val title: String,
+    val targetDistanceMeters: Int,
+    val durationMinutes: Int,
+    val isCompleted: Boolean
+)
+
+fun PlannedWorkoutEntity.toDomain() = PlannedWorkout(
+    id = id,
+    orderNumber = orderNumber,
+    exerciseId = exerciseId,
+    title = title,
+    targetDistanceMeters = targetDistanceMeters,
+    durationMinutes = durationMinutes,
+    isCompleted = isCompleted
+)
+
+@Entity(tableName = "workout_logs")
+data class WorkoutLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val title: String,
+    val distanceMeters: Int,
+    val durationMinutes: Int,
+    val styleName: String,
+    val feelingName: String,
+    val dateLabel: String
+)
+
+fun WorkoutLogEntity.toDomain() = WorkoutLog(
+    id = id,
+    title = title,
+    distanceMeters = distanceMeters,
+    durationMinutes = durationMinutes,
+    style = SwimStyle.entries.find { it.name == styleName } ?: SwimStyle.FREESTYLE,
+    feeling = Feeling.entries.find { it.name == feelingName } ?: Feeling.NORMAL,
+    dateLabel = dateLabel
+)
+
+@Dao
+interface SwimTrackerDao {
+    @Query("SELECT * FROM guides ORDER BY id ASC")
+    fun observeGuides(): Flow<List<SwimGuideEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGuides(guides: List<SwimGuideEntity>)
+
+    @Query("SELECT * FROM user_profile WHERE id = 1")
+    fun observeProfile(): Flow<UserProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveProfile(profile: UserProfileEntity)
+
+    @Query("SELECT * FROM planned_workouts ORDER BY orderNumber ASC")
+    fun observeWeeklyPlan(): Flow<List<PlannedWorkoutEntity>>
+
+    @Query("DELETE FROM planned_workouts")
+    suspend fun clearWeeklyPlan()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWeeklyPlan(items: List<PlannedWorkoutEntity>)
+
+    @Query("UPDATE planned_workouts SET isCompleted = :completed WHERE id = :workoutId")
+    suspend fun updateWorkoutCompleted(workoutId: Int, completed: Boolean)
+
+    @Query("SELECT * FROM workout_logs ORDER BY id DESC")
+    fun observeWorkoutLogs(): Flow<List<WorkoutLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWorkoutLog(log: WorkoutLogEntity)
+}
+
+// ==================== айл: AppModules.kt ====================
+package com.example.swimapp.di
+
+import androidx.room.Room
+import com.example.swimapp.data.AppDatabase
+import com.example.swimapp.data.SwimRepositoryImpl
+import com.example.swimapp.domain.GeneratePersonalPlanUseCase
+import com.example.swimapp.domain.GetExerciseByIdUseCase
+import com.example.swimapp.domain.GetExercisesUseCase
+import com.example.swimapp.domain.RefreshExercisesUseCase
+import com.example.swimapp.domain.SwimRepository
+import com.example.swimapp.ui.screens.MainViewModel
+import com.google.firebase.database.FirebaseDatabase
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.module
+
+val firebaseModule = module {
+    single {
+        FirebaseDatabase.getInstance(
+            "https://swimapp-1ec7d-default-rtdb.europe-west1.firebasedatabase.app"
+        )
+    }
+}
+
+val dbModule = module {
+    single {
+        Room.databaseBuilder(
+            androidContext(),
+            AppDatabase::class.java,
+            "app.db"
+        )
+            .fallbackToDestructiveMigration(true)
+            .build()
+    }
+    single { get<AppDatabase>().swimExerciseDao() }
+    single { get<AppDatabase>().swimTrackerDao() }
+}
+
+val repositoryModule = module {
+    factory { GeneratePersonalPlanUseCase() }
+    single<SwimRepository> {
+        SwimRepositoryImpl(
+            dao = get(),
+            trackerDao = get(),
+            firebaseDatabase = get(),
+            planGenerator = get()
+        )
+    }
+    factory { GetExercisesUseCase(repository = get()) }
+    factory { GetExerciseByIdUseCase(repository = get()) }
+    factory { RefreshExercisesUseCase(repository = get()) }
+}
+
+val viewModelModule = module {
+    viewModel {
+        MainViewModel(repository = get())
+    }
+}
+
+// ==================== айл: GeneratePersonalPlanUseCase.kt ====================
+package com.example.swimapp.domain
+
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+class GeneratePersonalPlanUseCase {
+
+    operator fun invoke(
+        profile: UserProfile,
+        availableExercises: List<SwimExercise>
+    ): List<PlannedWorkout> {
+        if (availableExercises.isEmpty()) return emptyList()
+
+        val preferredStyle = when (profile.goal) {
+            SwimGoal.BREATHING -> SwimStyle.BREATHING
+            SwimGoal.RESTORE_SKILLS, SwimGoal.TECHNIQUE -> SwimStyle.FREESTYLE
+            SwimGoal.ENDURANCE -> SwimStyle.FREESTYLE
+            SwimGoal.WEIGHT_LOSS -> SwimStyle.BREASTSTROKE
+            SwimGoal.STRESS_RELIEF -> SwimStyle.BACKSTROKE
+        }
+
+        val sorted = availableExercises.sortedWith(
+            compareByDescending<SwimExercise> { it.style == preferredStyle }
+                .thenByDescending { it.difficulty == profile.difficulty }
+                .thenBy { it.id }
+        )
+
+        val count = profile.sessionsPerWeek.coerceIn(2, 5)
+        val selected = List(count) { idx -> sorted[idx % sorted.size] }
+        val stepMeters = if (profile.poolLengthMeters == 50) 50 else 25
+
+        return selected.mapIndexed { index, exercise ->
+            val rawDistance = exercise.distanceMeters * profile.pauseDuration.distanceMultiplier
+            val roundedDistance = max(
+                stepMeters * 4,
+                ((rawDistance / stepMeters).roundToInt() * stepMeters)
+            )
+            PlannedWorkout(
+                id = index + 1,
+                orderNumber = index + 1,
+                exerciseId = exercise.id,
+                title = exercise.name,
+                targetDistanceMeters = roundedDistance,
+                durationMinutes = max(10, (exercise.durationMinutes * 2.5).roundToInt()),
+                isCompleted = false
+            )
+        }
+    }
+}
+
+// ==================== айл: GetExerciseByIdUseCase.kt ====================
+package com.example.swimapp.domain
+
+import kotlinx.coroutines.flow.Flow
+
+class GetExerciseByIdUseCase(
+    private val repository: SwimRepository
+) {
+    operator fun invoke(id: Int): Flow<SwimExercise?> {
+        return repository.observeExerciseById(id)
+    }
+}
+
+// ==================== айл: GetExercisesUseCase.kt ====================
+package com.example.swimapp.domain
+
+import kotlinx.coroutines.flow.Flow
+
+class GetExercisesUseCase(
+    private val repository: SwimRepository
+) {
+    operator fun invoke(): Flow<List<SwimExercise>> {
+        return repository.observeExercises()
+    }
+}
+
+// ==================== айл: RefreshExercisesUseCase.kt ====================
+package com.example.swimapp.domain
+
+class RefreshExercisesUseCase(
+    private val repository: SwimRepository
+) {
+    suspend operator fun invoke(): Result<Unit> {
+        return repository.refresh()
+    }
+}
+
+// ==================== айл: SwimModels.kt ====================
+package com.example.swimapp.domain
+
+enum class SwimStyle(val title: String) {
+    FREESTYLE("Кроль"),
+    BREASTSTROKE("Брас"),
+    BACKSTROKE("На спині"),
+    BREATHING("Дихання"),
+    BUTTERFLY("Батерфляй"),
+    MEDLEY("Комплекс")
+}
+
+enum class Difficulty(val title: String) {
+    BEGINNER("Початковий"),
+    INTERMEDIATE("Середній"),
+    ADVANCED("Просунутий")
+}
+
+enum class SwimGoal(val code: String, val title: String) {
+    RESTORE_SKILLS("01", "Відновити навички"),
+    BREATHING("02", "Поставити дихання"),
+    TECHNIQUE("03", "Покращити техніку"),
+    ENDURANCE("04", "Розвинути витривалість"),
+    WEIGHT_LOSS("05", "Схуднення та тонус"),
+    STRESS_RELIEF("06", "Зняття стресу")
+}
+
+enum class PauseDuration(val title: String, val distanceMultiplier: Double) {
+    LESS_THAN_MONTH("Менше місяця", 1.0),
+    ONE_TO_SIX_MONTHS("1–6 місяців", 0.85),
+    OVER_HALF_YEAR("Більше півроку", 0.7),
+    YEARS("Роками не плавав", 0.6)
+}
+
+enum class Feeling(val title: String) {
+    EASY("Легко"),
+    NORMAL("Нормально"),
+    HARD("Важко")
+}
+
+data class SwimExercise(
+    val id: Int,
+    val name: String,
+    val style: SwimStyle,
+    val distanceMeters: Int,
+    val durationMinutes: Int,
+    val difficulty: Difficulty,
+    val equipment: String,
+    val description: String,
+    val techniqueTips: String
+)
+
+data class SwimGuide(
+    val id: Int,
+    val title: String,
+    val category: String,
+    val levelTitle: String,
+    val readTimeMinutes: Int,
+    val summary: String,
+    val keyPoints: List<String>
+)
+
+data class UserProfile(
+    val goal: SwimGoal = SwimGoal.RESTORE_SKILLS,
+    val difficulty: Difficulty = Difficulty.BEGINNER,
+    val poolLengthMeters: Int = 25,
+    val equipment: List<String> = emptyList(),
+    val pauseDuration: PauseDuration = PauseDuration.ONE_TO_SIX_MONTHS,
+    val sessionsPerWeek: Int = 3
+)
+
+data class PlannedWorkout(
+    val id: Int,
+    val orderNumber: Int,
+    val exerciseId: Int,
+    val title: String,
+    val targetDistanceMeters: Int,
+    val durationMinutes: Int,
+    val isCompleted: Boolean
+)
+
+data class WorkoutLog(
+    val id: Int = 0,
+    val title: String,
+    val distanceMeters: Int,
+    val durationMinutes: Int,
+    val style: SwimStyle,
+    val feeling: Feeling,
+    val dateLabel: String
+)
+
+// ==================== айл: SwimRepository.kt ====================
+package com.example.swimapp.domain
+
+import kotlinx.coroutines.flow.Flow
+
+interface SwimRepository {
+    fun observeExercises(): Flow<List<SwimExercise>>
+    fun observeExerciseById(id: Int): Flow<SwimExercise?>
+    suspend fun refresh(): Result<Unit>
+
+    fun observeGuides(): Flow<List<SwimGuide>>
+    fun observeUserProfile(): Flow<UserProfile?>
+    suspend fun saveProfileAndGeneratePlan(profile: UserProfile): Result<Unit>
+
+    fun observeWeeklyPlan(): Flow<List<PlannedWorkout>>
+    suspend fun setWorkoutCompleted(workoutId: Int, completed: Boolean)
+    suspend fun addExerciseToPlan(exercise: SwimExercise)
+
+    fun observeWorkoutLogs(): Flow<List<WorkoutLog>>
+    suspend fun addWorkoutLog(
+        title: String,
+        distanceMeters: Int,
+        durationMinutes: Int,
+        style: SwimStyle,
+        feeling: Feeling
+    )
+}
+
+// ==================== айл: FigmaBottomBar.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun FigmaBottomBar(
+    selectedTab: Int,
+    onNavigateTab: (Int) -> Unit
+) {
+    val items = listOf(
+        "Мій план" to Icons.Rounded.DateRange,
+        "Каталог" to Icons.Rounded.Search,
+        "Трекер" to Icons.Rounded.CheckCircle
+    )
+
+    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        items.forEachIndexed { index, (label, icon) ->
+            val isSelected = selectedTab == index
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onNavigateTab(index) }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .width(64.dp)
+                        .height(32.dp)
+                        .background(
+                            if (isSelected) Color(0xFFEFF6FF) else Color.Transparent
+                        )
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    color = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+// ==================== айл: codetea.kt ====================
+package com.example.swimapp.ui.figma
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun TextFieldView(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "placeholder...",
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    BasicTextField(
+        singleLine = true,
+        decorationBox = { innerTextField ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = Color.Gray,
+                        fontSize = textStyle.fontSize,
+                        style = textStyle // Đảm bảo dùng chung style để khớp chiều cao
+                    )
+                }
+                innerTextField()
+            }
+        },
+        value = value,
+        onValueChange = onValueChange,
+        textStyle = textStyle,
+        modifier = modifier
+    )
+}
+
+fun Modifier.dashedBorder(
+    color: Color,
+    shape: Shape,
+    width: Dp = 1.dp,
+    dashWidth: Dp = 4.dp,
+    gapWidth: Dp = 4.dp,
+    cap: StrokeCap = StrokeCap.Round
+) = this.drawWithContent {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val path = Path()
+    path.addOutline(outline)
+    val stroke = Stroke(
+        cap = cap,
+        width = width.toPx(),
+        pathEffect = PathEffect.dashPathEffect(
+            intervals = floatArrayOf(dashWidth.toPx() + width.toPx(), gapWidth.toPx() + width.toPx()),
+            phase = 0f
+        )
+    )
+    this.drawContent()
+    drawPath(
+        path = path,
+        style = stroke,
+        color = color
+    )
+}
+
+// ==================== айл: Catalog_Exercises.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.SwimExercise
+import com.example.swimapp.domain.SwimStyle
+
+@Composable
+fun Catalog_Exercises(
+	exercises: List<SwimExercise>,
+	searchQuery: String,
+	selectedStyle: SwimStyle?,
+	onSearchChange: (String) -> Unit,
+	onStyleChange: (SwimStyle?) -> Unit,
+	onSwitchToGuides: () -> Unit,
+	onOpenExercise: (Int) -> Unit,
+	onNavigateTab: (Int) -> Unit
+) {
+	val styleChips: List<Pair<String, SwimStyle?>> = listOf(
+		"Усі" to null,
+		"Дихання" to SwimStyle.BREATHING,
+		"Кроль" to SwimStyle.FREESTYLE,
+		"Брас" to SwimStyle.BREASTSTROKE,
+		"На спині" to SwimStyle.BACKSTROKE
+	)
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 20.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			Column(
+				modifier = Modifier
+					.padding(bottom = 24.dp, start = 24.dp, end = 24.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Каталог гайдів та вправ",
+					color = Color(0xFF0F172A),
+					fontSize = 24.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 12.dp)
+				)
+
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 12.dp)
+						.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(99.dp))
+						.clip(RoundedCornerShape(99.dp))
+						.fillMaxWidth()
+						.background(Color(0xFFFFFFFF))
+						.padding(1.dp)
+				) {
+					Column(
+						horizontalAlignment = Alignment.CenterHorizontally,
+						modifier = Modifier
+							.clip(RoundedCornerShape(99.dp))
+							.weight(1f)
+							.background(Color(0xFF0066CC))
+							.padding(vertical = 10.dp)
+					) {
+						Text(
+							text = "Вправи",
+							color = Color(0xFFFFFFFF),
+							fontSize = 14.sp,
+							fontWeight = FontWeight.Medium
+						)
+					}
+					Column(
+						horizontalAlignment = Alignment.CenterHorizontally,
+						modifier = Modifier
+							.clip(RoundedCornerShape(99.dp))
+							.weight(1f)
+							.background(Color(0xFFFFFFFF))
+							.clickable { onSwitchToGuides() }
+							.padding(vertical = 10.dp)
+					) {
+						Text(
+							text = "Навчальні гайди",
+							color = Color(0xFF64748B),
+							fontSize = 14.sp
+						)
+					}
+				}
+
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 12.dp)
+						.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(99.dp))
+						.clip(RoundedCornerShape(99.dp))
+						.fillMaxWidth()
+						.background(Color(0xFFFFFFFF))
+				) {
+					Icon(
+						imageVector = Icons.Rounded.Search,
+						contentDescription = null,
+						tint = Color(0xFF64748B),
+						modifier = Modifier
+							.padding(start = 14.dp, end = 8.dp)
+							.size(20.dp)
+					)
+					TextFieldView(
+						placeholder = "Пошук вправи або стилю...",
+						value = searchQuery,
+						onValueChange = onSearchChange,
+						textStyle = TextStyle(
+							color = Color(0xFF0F172A),
+							fontSize = 14.sp
+						),
+						modifier = Modifier
+							.padding(end = 12.dp)
+							.weight(1f)
+							.padding(vertical = 13.dp)
+					)
+				}
+
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 12.dp)
+						.fillMaxWidth()
+				) {
+					styleChips.forEachIndexed { index, (label, styleValue) ->
+						val isSelected = selectedStyle == styleValue
+						val isCompact = label == "Усі" || label == "Брас"
+						Column(
+							horizontalAlignment = Alignment.CenterHorizontally,
+							modifier = Modifier
+								.padding(end = if (index < styleChips.lastIndex) 5.dp else 0.dp)
+								.border(
+									width = 1.dp,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clip(RoundedCornerShape(99.dp))
+								.then(if (isCompact) Modifier else Modifier.weight(1f))
+								.background(
+									color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clickable { onStyleChange(styleValue) }
+								.padding(
+									vertical = 7.dp,
+									horizontal = if (isCompact) 11.dp else 4.dp
+								)
+						) {
+							Text(
+								text = label,
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+								fontSize = 12.sp,
+								maxLines = 1
+							)
+						}
+					}
+				}
+
+				Column(modifier = Modifier.fillMaxWidth()) {
+					if (exercises.isEmpty()) {
+						Text(
+							text = "Вправ за вашим запитом не знайдено",
+							color = Color(0xFF64748B),
+							fontSize = 14.sp,
+							modifier = Modifier.padding(vertical = 24.dp)
+						)
+					} else {
+						exercises.forEachIndexed { index, exercise ->
+							val numberLabel = (index + 1).toString().padStart(2, '0')
+
+							Row(
+								verticalAlignment = Alignment.CenterVertically,
+								modifier = Modifier
+									.padding(bottom = 10.dp)
+									.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+									.clip(RoundedCornerShape(14.dp))
+									.fillMaxWidth()
+									.background(Color(0xFFFFFFFF))
+									.clickable { onOpenExercise(exercise.id) }
+									.padding(13.dp)
+							) {
+								Text(
+									text = numberLabel,
+									color = Color(0xFF0066CC),
+									fontSize = 32.sp,
+									fontWeight = FontWeight.Medium,
+									modifier = Modifier.padding(end = 15.dp)
+								)
+								Column(
+									modifier = Modifier
+										.padding(end = 10.dp)
+										.weight(1f)
+								) {
+									Text(
+										text = exercise.name,
+										color = Color(0xFF0F172A),
+										fontSize = 14.sp,
+										fontWeight = FontWeight.Bold,
+										modifier = Modifier.padding(bottom = 4.dp)
+									)
+									Text(
+										text = exercise.description,
+										color = Color(0xFF64748B),
+										fontSize = 12.sp,
+										lineHeight = 16.sp,
+										maxLines = 2,
+										modifier = Modifier.padding(bottom = 4.dp)
+									)
+									Row(
+										horizontalArrangement = Arrangement.SpaceBetween,
+										verticalAlignment = Alignment.CenterVertically,
+										modifier = Modifier.fillMaxWidth()
+									) {
+										Text(
+											text = exercise.style.title,
+											color = Color(0xFF0066CC),
+											fontSize = 12.sp
+										)
+										Text(
+											text = "${exercise.distanceMeters} м",
+											color = Color(0xFF64748B),
+											fontSize = 12.sp
+										)
+									}
+								}
+								Icon(
+									imageVector = Icons.Rounded.KeyboardArrowRight,
+									contentDescription = null,
+									tint = Color(0xFF94A3B8),
+									modifier = Modifier.size(22.dp)
+								)
+							}
+						}
+					}
+				}
+			}
+		}
+
+		FigmaBottomBar(selectedTab = 1, onNavigateTab = onNavigateTab)
+	}
+}
+
+// ==================== айл: Catalog_Guides.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.SwimGuide
+import com.example.swimapp.domain.SwimStyle
+
+@Composable
+fun Catalog_Guides(
+	guides: List<SwimGuide>,
+	searchQuery: String,
+	selectedStyle: SwimStyle?,
+	onSearchChange: (String) -> Unit,
+	onStyleChange: (SwimStyle?) -> Unit,
+	onSwitchToExercises: () -> Unit,
+	onOpenGuide: (Int) -> Unit,
+	onNavigateTab: (Int) -> Unit
+) {
+	val styleChips: List<Pair<String, SwimStyle?>> = listOf(
+		"Усі" to null,
+		"Дихання" to SwimStyle.BREATHING,
+		"Кроль" to SwimStyle.FREESTYLE,
+		"Брас" to SwimStyle.BREASTSTROKE,
+		"На спині" to SwimStyle.BACKSTROKE
+	)
+
+	val guideIcons = listOf(
+		Icons.Rounded.Info,
+		Icons.Rounded.Star,
+		Icons.Rounded.Favorite
+	)
+
+	val displayedGuides = remember(guides, selectedStyle) {
+		if (selectedStyle == null) {
+			guides
+		} else {
+			guides.filter {
+				it.category.contains(selectedStyle.title, ignoreCase = true) ||
+						it.title.contains(selectedStyle.title, ignoreCase = true)
+			}
+		}
+	}
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 20.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			Column(
+				modifier = Modifier
+					.padding(bottom = 22.dp, start = 24.dp, end = 24.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Каталог гайдів та вправ",
+					color = Color(0xFF0F172A),
+					fontSize = 24.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 10.dp)
+				)
+
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 10.dp)
+						.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(99.dp))
+						.clip(RoundedCornerShape(99.dp))
+						.fillMaxWidth()
+						.background(Color(0xFFFFFFFF))
+						.padding(1.dp)
+				) {
+					Column(
+						horizontalAlignment = Alignment.CenterHorizontally,
+						modifier = Modifier
+							.clip(RoundedCornerShape(99.dp))
+							.weight(1f)
+							.background(Color(0xFFFFFFFF))
+							.clickable { onSwitchToExercises() }
+							.padding(vertical = 10.dp)
+					) {
+						Text(
+							text = "Вправи",
+							color = Color(0xFF64748B),
+							fontSize = 14.sp
+						)
+					}
+					Column(
+						horizontalAlignment = Alignment.CenterHorizontally,
+						modifier = Modifier
+							.clip(RoundedCornerShape(99.dp))
+							.weight(1f)
+							.background(Color(0xFF0066CC))
+							.padding(vertical = 10.dp)
+					) {
+						Text(
+							text = "Навчальні гайди",
+							color = Color(0xFFFFFFFF),
+							fontSize = 14.sp,
+							fontWeight = FontWeight.Medium
+						)
+					}
+				}
+
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 10.dp)
+						.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(99.dp))
+						.clip(RoundedCornerShape(99.dp))
+						.fillMaxWidth()
+						.background(Color(0xFFFFFFFF))
+				) {
+					Icon(
+						imageVector = Icons.Rounded.Search,
+						contentDescription = null,
+						tint = Color(0xFF64748B),
+						modifier = Modifier
+							.padding(start = 14.dp, end = 8.dp)
+							.size(20.dp)
+					)
+					TextFieldView(
+						placeholder = "Пошук вправи або стилю...",
+						value = searchQuery,
+						onValueChange = onSearchChange,
+						textStyle = TextStyle(
+							color = Color(0xFF0F172A),
+							fontSize = 14.sp
+						),
+						modifier = Modifier
+							.padding(end = 12.dp)
+							.weight(1f)
+							.padding(vertical = 13.dp)
+					)
+				}
+
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 10.dp)
+						.fillMaxWidth()
+				) {
+					styleChips.forEachIndexed { index, (label, styleValue) ->
+						val isSelected = selectedStyle == styleValue
+						val isCompact = label == "Усі" || label == "Брас"
+						Column(
+							horizontalAlignment = Alignment.CenterHorizontally,
+							modifier = Modifier
+								.padding(end = if (index < styleChips.lastIndex) 5.dp else 0.dp)
+								.border(
+									width = 1.dp,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clip(RoundedCornerShape(99.dp))
+								.then(if (isCompact) Modifier else Modifier.weight(1f))
+								.background(
+									color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clickable { onStyleChange(styleValue) }
+								.padding(
+									vertical = 7.dp,
+									horizontal = if (isCompact) 11.dp else 4.dp
+								)
+						) {
+							Text(
+								text = label,
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+								fontSize = 12.sp,
+								maxLines = 1
+							)
+						}
+					}
+				}
+
+				Column(modifier = Modifier.fillMaxWidth()) {
+					if (displayedGuides.isEmpty()) {
+						Text(
+							text = "Гайдів за вашим запитом не знайдено",
+							color = Color(0xFF64748B),
+							fontSize = 14.sp,
+							modifier = Modifier.padding(vertical = 24.dp)
+						)
+					} else {
+						displayedGuides.forEachIndexed { index, guide ->
+							val iconVector = guideIcons[index % guideIcons.size]
+
+							Column(
+								modifier = Modifier
+									.padding(bottom = 10.dp)
+									.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+									.clip(RoundedCornerShape(14.dp))
+									.fillMaxWidth()
+									.background(Color(0xFFFFFFFF))
+									.clickable { onOpenGuide(guide.id) }
+									.padding(top = 17.dp, bottom = 17.dp, end = 17.dp)
+							) {
+								Row(
+									verticalAlignment = Alignment.CenterVertically,
+									modifier = Modifier
+										.padding(bottom = 12.dp, start = 17.dp)
+										.fillMaxWidth()
+								) {
+									Box(
+										contentAlignment = Alignment.Center,
+										modifier = Modifier
+											.padding(end = 12.dp)
+											.clip(RoundedCornerShape(12.dp))
+											.size(48.dp)
+											.background(Color(0xFFEFF6FF))
+									) {
+										Icon(
+											imageVector = iconVector,
+											contentDescription = null,
+											tint = Color(0xFF0066CC),
+											modifier = Modifier.size(24.dp)
+										)
+									}
+									Column(
+										horizontalAlignment = Alignment.End,
+										modifier = Modifier.weight(1f)
+									) {
+										Column(
+											modifier = Modifier
+												.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(99.dp))
+												.clip(RoundedCornerShape(99.dp))
+												.background(Color(0xFFFFFFFF))
+												.padding(vertical = 7.dp, horizontal = 11.dp)
+										) {
+											Text(
+												text = "${guide.readTimeMinutes} хв",
+												color = Color(0xFF64748B),
+												fontSize = 12.sp
+											)
+										}
+									}
+								}
+								Text(
+									text = guide.title,
+									color = Color(0xFF0F172A),
+									fontSize = 18.sp,
+									lineHeight = 23.sp,
+									fontWeight = FontWeight.Bold,
+									modifier = Modifier.padding(bottom = 12.dp, start = 17.dp)
+								)
+								Text(
+									text = guide.levelTitle,
+									color = Color(0xFF0066CC),
+									fontSize = 12.sp,
+									modifier = Modifier.padding(start = 17.dp)
+								)
+							}
+						}
+					}
+				}
+			}
+		}
+
+		FigmaBottomBar(selectedTab = 1, onNavigateTab = onNavigateTab)
+	}
+}
+
+// ==================== айл: Choice_1.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.SwimGoal
+
+@Composable
+fun Choice_1(
+	selectedGoal: SwimGoal,
+	onSelectGoal: (SwimGoal) -> Unit,
+	onNextClick: () -> Unit
+) {
+	val goalRows = SwimGoal.entries.chunked(2)
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			// Прогрес-бар (крок 1 з 5)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.padding(bottom = 36.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				repeat(5) { stepIndex ->
+					Box(
+						modifier = Modifier
+							.padding(end = if (stepIndex < 4) 6.dp else 0.dp)
+							.clip(shape = RoundedCornerShape(2.dp))
+							.height(4.dp)
+							.weight(1f)
+							.background(
+								color = if (stepIndex == 0) Color(0xFF0066CC) else Color(0xFFDCE7F3)
+							)
+					)
+				}
+			}
+
+			Text(
+				text = "Головна ціль",
+				color = Color(0xFF0F172A),
+				fontSize = 24.sp,
+				fontWeight = FontWeight.Bold,
+				modifier = Modifier.padding(bottom = 32.dp, start = 24.dp)
+			)
+
+			// Сітка 2x3 карток цілей
+			Column(
+				modifier = Modifier
+					.padding(bottom = 40.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				goalRows.forEachIndexed { rowIndex, rowGoals ->
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.padding(bottom = if (rowIndex < goalRows.lastIndex) 16.dp else 0.dp)
+							.fillMaxWidth()
+					) {
+						rowGoals.forEachIndexed { colIndex, goal ->
+							val isSelected = selectedGoal == goal
+							Column(
+								modifier = Modifier
+									.padding(end = if (colIndex == 0 && rowGoals.size > 1) 16.dp else 0.dp)
+									.border(
+										width = 1.dp,
+										color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+										shape = RoundedCornerShape(14.dp)
+									)
+									.clip(shape = RoundedCornerShape(14.dp))
+									.weight(1f)
+									.background(
+										color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+									)
+									.clickable { onSelectGoal(goal) }
+									.padding(vertical = 17.dp, horizontal = 17.dp)
+							) {
+								Text(
+									text = goal.code,
+									color = Color(0xFF0066CC),
+									fontSize = 32.sp,
+									modifier = Modifier.padding(bottom = 26.dp)
+								)
+								Text(
+									text = goal.title,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFF0F172A),
+									fontSize = 14.sp,
+									lineHeight = 18.sp,
+									fontWeight = FontWeight.Bold
+								)
+							}
+						}
+					}
+				}
+			}
+
+			// Кнопка Далі
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.clip(shape = RoundedCornerShape(100.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFF0066CC))
+					.clickable { onNextClick() }
+					.padding(vertical = 16.dp)
+			) {
+				Text(
+					text = "Далі",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Choice_2.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.Difficulty
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+
+private data class LevelOption(
+	val title: String,
+	val subtitle: String,
+	val difficulty: Difficulty
+)
+
+@Composable
+fun Choice_2(
+	selectedDifficulty: Difficulty,
+	onSelectDifficulty: (Difficulty) -> Unit,
+	onBackClick: () -> Unit,
+	onNextClick: () -> Unit
+) {
+	val options = remember {
+		listOf(
+			LevelOption("Початківець", "Тримаюся на воді, знаю лише основи", Difficulty.BEGINNER),
+			LevelOption("Базовий", "Плаваю одним стилем, швидко втомлююсь", Difficulty.BEGINNER),
+			LevelOption("Середній", "Впевнено плаваю, але була тривала пауза", Difficulty.INTERMEDIATE),
+			LevelOption("Просунутий", "Добре володію технікою, хочу повернути темп", Difficulty.ADVANCED),
+			LevelOption("Експерт", "Колишній спортсмен, відновлюю форму", Difficulty.ADVANCED)
+		)
+	}
+
+	var selectedIndex by remember {
+		mutableIntStateOf(
+			when (selectedDifficulty) {
+				Difficulty.BEGINNER -> 1
+				Difficulty.INTERMEDIATE -> 2
+				Difficulty.ADVANCED -> 3
+			}
+		)
+	}
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			// Стрілка назад + прогрес-бар (крок 2 з 5)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				Icon(
+					imageVector = Icons.Rounded.ArrowBack,
+					contentDescription = "Назад",
+					tint = Color(0xFF0F172A),
+					modifier = Modifier
+						.padding(end = 24.dp)
+						.size(24.dp)
+						.clickable { onBackClick() }
+				)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.weight(1f)
+				) {
+					repeat(5) { stepIndex ->
+						Box(
+							modifier = Modifier
+								.padding(end = if (stepIndex < 4) 6.dp else 0.dp)
+								.clip(shape = RoundedCornerShape(2.dp))
+								.height(4.dp)
+								.weight(1f)
+								.background(
+									color = if (stepIndex <= 1) Color(0xFF0066CC) else Color(0xFFDCE7F3)
+								)
+						)
+					}
+				}
+			}
+
+			Text(
+				text = "Рівень підготовки",
+				color = Color(0xFF0F172A),
+				fontSize = 24.sp,
+				fontWeight = FontWeight.Bold,
+				modifier = Modifier.padding(bottom = 28.dp, start = 24.dp)
+			)
+
+			// 5 карток рівня підготовки
+			Column(
+				modifier = Modifier
+					.padding(bottom = 36.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				options.forEachIndexed { index, option ->
+					val isSelected = selectedIndex == index
+					Column(
+						modifier = Modifier
+							.padding(bottom = if (index < options.lastIndex) 12.dp else 0.dp)
+							.border(
+								width = 1.dp,
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+								shape = RoundedCornerShape(14.dp)
+							)
+							.clip(shape = RoundedCornerShape(14.dp))
+							.fillMaxWidth()
+							.background(
+								color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+							)
+							.clickable {
+								selectedIndex = index
+								onSelectDifficulty(option.difficulty)
+							}
+							.padding(vertical = 17.dp, horizontal = 17.dp)
+					) {
+						Text(
+							text = option.title,
+							color = if (isSelected) Color(0xFF0066CC) else Color(0xFF0F172A),
+							fontSize = 14.sp,
+							fontWeight = FontWeight.Bold,
+							modifier = Modifier.padding(bottom = 8.dp)
+						)
+						Text(
+							text = option.subtitle,
+							color = Color(0xFF64748B),
+							fontSize = 12.sp
+						)
+					}
+				}
+			}
+
+			// Кнопка Далі
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.clip(shape = RoundedCornerShape(100.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFF0066CC))
+					.clickable { onNextClick() }
+					.padding(vertical = 16.dp)
+			) {
+				Text(
+					text = "Далі",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Choice_3.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.skydoves.landscapist.*
+import com.skydoves.landscapist.coil3.*
+
+@Composable
+fun Choice_3(
+	selectedPoolLength: Int,
+	selectedEquipment: List<String>,
+	onSelectPoolLength: (Int) -> Unit,
+	onToggleEquipment: (String) -> Unit,
+	onClearEquipment: () -> Unit,
+	onBackClick: () -> Unit,
+	onNextClick: () -> Unit
+) {
+	val poolOptions = listOf(
+		"25 м" to 25,
+		"50 м" to 50,
+		"Інше" to 20
+	)
+
+	val equipmentItems = listOf(
+		"Дошка для плавання",
+		"Колобашка",
+		"Короткі ласти",
+		"Лопатки для веслування",
+		"Трубка"
+	)
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			// Стрілка назад + прогрес-бар (крок 3 з 5)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				CoilImage(
+					imageModel = { "https://storage.googleapis.com/tagjs-prod.appspot.com/v1/hAZ1qD9Xkn/njvvr7lm_expires_30_days.png" },
+					imageOptions = ImageOptions(contentScale = ContentScale.Crop),
+					modifier = Modifier
+						.padding(end = 24.dp)
+						.width(24.dp)
+						.height(24.dp)
+						.clickable { onBackClick() }
+				)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.weight(1f)
+				) {
+					repeat(5) { stepIndex ->
+						Box(
+							modifier = Modifier
+								.padding(end = if (stepIndex < 4) 6.dp else 0.dp)
+								.clip(shape = RoundedCornerShape(2.dp))
+								.height(4.dp)
+								.weight(1f)
+								.background(
+									color = if (stepIndex <= 2) Color(0xFF0066CC) else Color(0xFFDCE7F3)
+								)
+						)
+					}
+				}
+			}
+
+			Text(
+				text = "Умови та екіпірування",
+				color = Color(0xFF0F172A),
+				fontSize = 24.sp,
+				fontWeight = FontWeight.Bold,
+				modifier = Modifier.padding(bottom = 28.dp, start = 24.dp)
+			)
+
+			// Довжина басейну
+			Column(
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Довжина басейну",
+					color = Color(0xFF0F172A),
+					fontSize = 14.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 14.dp)
+				)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.fillMaxWidth()
+				) {
+					poolOptions.forEachIndexed { index, (label, meters) ->
+						val isSelected = if (meters == 20) {
+							selectedPoolLength != 25 && selectedPoolLength != 50
+						} else {
+							selectedPoolLength == meters
+						}
+
+						Column(
+							horizontalAlignment = Alignment.CenterHorizontally,
+							modifier = Modifier
+								.padding(end = if (index < poolOptions.lastIndex) 12.dp else 0.dp)
+								.border(
+									width = 1.dp,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(14.dp)
+								)
+								.clip(shape = RoundedCornerShape(14.dp))
+								.weight(1f)
+								.background(
+									color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+								)
+								.clickable { onSelectPoolLength(meters) }
+								.padding(vertical = 26.dp)
+						) {
+							Text(
+								text = label,
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFF0F172A),
+								fontSize = 22.sp,
+								fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+							)
+						}
+					}
+				}
+			}
+
+			// Наявний інвентар
+			Column(
+				modifier = Modifier
+					.padding(bottom = 32.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Наявний інвентар",
+					color = Color(0xFF0F172A),
+					fontSize = 14.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 10.dp)
+				)
+
+				equipmentItems.forEach { item ->
+					val isChecked = item in selectedEquipment
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.fillMaxWidth()
+							.clip(RoundedCornerShape(10.dp))
+							.clickable { onToggleEquipment(item) }
+							.padding(vertical = 10.dp, horizontal = 4.dp)
+					) {
+						Box(
+							contentAlignment = Alignment.Center,
+							modifier = Modifier
+								.padding(end = 14.dp)
+								.size(20.dp)
+								.clip(RoundedCornerShape(4.dp))
+								.background(
+									if (isChecked) Color(0xFF0066CC) else Color.Transparent
+								)
+								.border(
+									width = 2.dp,
+									color = if (isChecked) Color(0xFF0066CC) else Color(0xFF49454F),
+									shape = RoundedCornerShape(4.dp)
+								)
+						) {
+							if (isChecked) {
+								Text(
+									text = "✓",
+									color = Color.White,
+									fontSize = 13.sp,
+									fontWeight = FontWeight.Bold
+								)
+							}
+						}
+						Text(
+							text = item,
+							color = if (isChecked) Color(0xFF0F172A) else Color(0xFF64748B),
+							fontSize = 14.sp,
+							fontWeight = if (isChecked) FontWeight.Medium else FontWeight.Normal
+						)
+					}
+				}
+
+				// Пункт "Нічого немає / Лише окуляри та шапочка"
+				val isNoneSelected = selectedEquipment.isEmpty()
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.fillMaxWidth()
+						.clip(RoundedCornerShape(10.dp))
+						.clickable { onClearEquipment() }
+						.padding(vertical = 10.dp, horizontal = 4.dp)
+				) {
+					Box(
+						contentAlignment = Alignment.Center,
+						modifier = Modifier
+							.padding(end = 14.dp)
+							.size(20.dp)
+							.clip(CircleShape)
+							.background(
+								if (isNoneSelected) Color(0xFF0066CC) else Color.Transparent
+							)
+							.border(
+								width = 2.dp,
+								color = if (isNoneSelected) Color(0xFF0066CC) else Color(0xFF49454F),
+								shape = CircleShape
+							)
+					) {
+						if (isNoneSelected) {
+							Box(
+								modifier = Modifier
+									.size(8.dp)
+									.clip(CircleShape)
+									.background(Color.White)
+							)
+						}
+					}
+					Text(
+						text = "Нічого немає / Лише окуляри та шапочка",
+						color = if (isNoneSelected) Color(0xFF0F172A) else Color(0xFF64748B),
+						fontSize = 14.sp,
+						fontWeight = if (isNoneSelected) FontWeight.Medium else FontWeight.Normal
+					)
+				}
+			}
+
+			// Кнопка Далі
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.clip(shape = RoundedCornerShape(100.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFF0066CC))
+					.clickable { onNextClick() }
+					.padding(vertical = 16.dp)
+			) {
+				Text(
+					text = "Далі",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Choice_4.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.PauseDuration
+import kotlin.math.roundToInt
+
+@Composable
+fun Choice_4(
+	selectedPause: PauseDuration,
+	sessionsPerWeek: Int,
+	onSelectPause: (PauseDuration) -> Unit,
+	onSessionsChange: (Int) -> Unit,
+	onBackClick: () -> Unit,
+	onNextClick: () -> Unit
+) {
+	val pauseRows = listOf(
+		listOf(PauseDuration.LESS_THAN_MONTH, PauseDuration.ONE_TO_SIX_MONTHS),
+		listOf(PauseDuration.OVER_HALF_YEAR, PauseDuration.YEARS)
+	)
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			// Стрілка назад + прогрес-бар (крок 4 з 5)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				Icon(
+					imageVector = Icons.Rounded.ArrowBack,
+					contentDescription = "Назад",
+					tint = Color(0xFF0F172A),
+					modifier = Modifier
+						.padding(end = 24.dp)
+						.size(24.dp)
+						.clickable { onBackClick() }
+				)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.weight(1f)
+				) {
+					repeat(5) { stepIndex ->
+						Box(
+							modifier = Modifier
+								.padding(end = if (stepIndex < 4) 6.dp else 0.dp)
+								.clip(shape = RoundedCornerShape(2.dp))
+								.height(4.dp)
+								.weight(1f)
+								.background(
+									color = if (stepIndex <= 3) Color(0xFF0066CC) else Color(0xFFDCE7F3)
+								)
+						)
+					}
+				}
+			}
+
+			Text(
+				text = "Твій графік",
+				color = Color(0xFF0F172A),
+				fontSize = 24.sp,
+				fontWeight = FontWeight.Bold,
+				modifier = Modifier.padding(bottom = 32.dp, start = 24.dp)
+			)
+
+			// Тривалість перерви
+			Column(
+				modifier = Modifier
+					.padding(bottom = 36.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Скільки часу ви не плавали?",
+					color = Color(0xFF0F172A),
+					fontSize = 14.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 18.dp)
+				)
+
+				pauseRows.forEachIndexed { rowIndex, rowItems ->
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.padding(bottom = if (rowIndex == 0) 14.dp else 0.dp)
+							.fillMaxWidth()
+					) {
+						rowItems.forEachIndexed { colIndex, pause ->
+							val isSelected = selectedPause == pause
+							Row(
+								horizontalArrangement = Arrangement.Center,
+								verticalAlignment = Alignment.CenterVertically,
+								modifier = Modifier
+									.padding(end = if (colIndex == 0) 12.dp else 0.dp)
+									.border(
+										width = 1.dp,
+										color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+										shape = RoundedCornerShape(8.dp)
+									)
+									.clip(shape = RoundedCornerShape(8.dp))
+									.weight(1f)
+									.background(
+										color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+									)
+									.clickable { onSelectPause(pause) }
+									.padding(vertical = 14.dp, horizontal = 8.dp)
+							) {
+								if (isSelected) {
+									Icon(
+										imageVector = Icons.Rounded.CheckCircle,
+										contentDescription = null,
+										tint = Color(0xFF0066CC),
+										modifier = Modifier
+											.padding(end = 6.dp)
+											.size(18.dp)
+									)
+								}
+								Text(
+									text = pause.title,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFF0F172A),
+									fontSize = 13.sp,
+									fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+									maxLines = 1
+								)
+							}
+						}
+					}
+				}
+			}
+
+			// Частота занять на тиждень (слайдер)
+			Column(
+				modifier = Modifier
+					.padding(bottom = 80.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				Row(
+					horizontalArrangement = Arrangement.SpaceBetween,
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 12.dp)
+						.fillMaxWidth()
+				) {
+					Text(
+						text = "Скільки разів на тиждень плануєте заняття?",
+						color = Color(0xFF0F172A),
+						fontSize = 14.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.weight(1f)
+					)
+					Text(
+						text = "$sessionsPerWeek / тиж",
+						color = Color(0xFF0066CC),
+						fontSize = 14.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(start = 8.dp)
+					)
+				}
+
+				Slider(
+					value = sessionsPerWeek.coerceIn(1, 7).toFloat(),
+					onValueChange = { onSessionsChange(it.roundToInt()) },
+					valueRange = 1f..7f,
+					steps = 5,
+					colors = SliderDefaults.colors(
+						thumbColor = Color(0xFF0066CC),
+						activeTrackColor = Color(0xFF0066CC),
+						inactiveTrackColor = Color(0xFFDCE7F3),
+						activeTickColor = Color.Transparent,
+						inactiveTickColor = Color.Transparent
+					),
+					modifier = Modifier.fillMaxWidth()
+				)
+
+				Row(
+					horizontalArrangement = Arrangement.SpaceBetween,
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.fillMaxWidth()
+				) {
+					Text(
+						text = "1-2 рази",
+						color = if (sessionsPerWeek <= 2) Color(0xFF0066CC) else Color(0xFF0F172A),
+						fontSize = 12.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.clickable { onSessionsChange(2) }
+					)
+					Text(
+						text = "3-4 рази",
+						color = if (sessionsPerWeek in 3..4) Color(0xFF0066CC) else Color(0xFF0F172A),
+						fontSize = 12.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.clickable { onSessionsChange(3) }
+					)
+					Text(
+						text = "Щодня",
+						color = if (sessionsPerWeek >= 5) Color(0xFF0066CC) else Color(0xFF0F172A),
+						fontSize = 12.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.clickable { onSessionsChange(6) }
+					)
+				}
+			}
+
+			// Кнопка Сформувати план
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.clip(shape = RoundedCornerShape(100.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFF0066CC))
+					.clickable { onNextClick() }
+					.padding(vertical = 16.dp)
+			) {
+				Text(
+					text = "Сформувати план",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Ending.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.UserProfile
+import com.skydoves.landscapist.*
+import com.skydoves.landscapist.coil3.*
+
+@Composable
+fun Ending(
+	profile: UserProfile,
+	onBackClick: () -> Unit,
+	onFinishClick: () -> Unit
+) {
+	val starterDistance = (((500.0 * profile.pauseDuration.distanceMultiplier) / 50.0).toInt() * 50)
+		.coerceAtLeast(250)
+	val sessionsWord = if (profile.sessionsPerWeek in 1..4) "тренування" else "тренувань"
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			// Стрілка назад + прогрес-бар (крок 5 з 5)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.fillMaxWidth()
+			) {
+				CoilImage(
+					imageModel = { "https://storage.googleapis.com/tagjs-prod.appspot.com/v1/hAZ1qD9Xkn/20efpy4e_expires_30_days.png" },
+					imageOptions = ImageOptions(contentScale = ContentScale.Crop),
+					modifier = Modifier
+						.padding(end = 24.dp)
+						.width(24.dp)
+						.height(24.dp)
+						.clickable { onBackClick() }
+				)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.weight(1f)
+				) {
+					repeat(5) { stepIndex ->
+						Box(
+							modifier = Modifier
+								.padding(end = if (stepIndex < 4) 6.dp else 0.dp)
+								.clip(shape = RoundedCornerShape(2.dp))
+								.height(4.dp)
+								.weight(1f)
+								.background(color = Color(0xFF0066CC))
+						)
+					}
+				}
+			}
+
+			Text(
+				text = "Твій персональний план готовий!",
+				color = Color(0xFF0F172A),
+				fontSize = 24.sp,
+				lineHeight = 30.sp,
+				fontWeight = FontWeight.Bold,
+				modifier = Modifier.padding(bottom = 12.dp, start = 24.dp)
+			)
+
+			Text(
+				text = "Базується на твоїх відповідях",
+				color = Color(0xFF64748B),
+				fontSize = 14.sp,
+				modifier = Modifier.padding(bottom = 28.dp, start = 24.dp)
+			)
+
+			// Синя картка підсумку
+			Column(
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.border(
+						width = 1.dp,
+						color = Color(0xFF0066CC),
+						shape = RoundedCornerShape(14.dp)
+					)
+					.clip(shape = RoundedCornerShape(14.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFFEFF6FF))
+					.padding(vertical = 32.dp, horizontal = 22.dp)
+			) {
+				Text(
+					text = "🔥 Тиждень 1.",
+					color = Color(0xFF0066CC),
+					fontSize = 22.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 12.dp)
+				)
+				Text(
+					text = "${profile.goal.title}.",
+					color = Color(0xFF0F172A),
+					fontSize = 22.sp,
+					lineHeight = 28.sp,
+					fontWeight = FontWeight.SemiBold,
+					modifier = Modifier.padding(bottom = 14.dp)
+				)
+				Text(
+					text = "Дистанція: ${starterDistance}м • Басейн ${profile.poolLengthMeters} м",
+					color = Color(0xFF64748B),
+					fontSize = 14.sp,
+					modifier = Modifier.padding(bottom = 18.dp)
+				)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.fillMaxWidth()
+				) {
+					Column(
+						modifier = Modifier
+							.padding(end = 8.dp)
+							.border(
+								width = 1.dp,
+								color = Color(0xFFE2E8F0),
+								shape = RoundedCornerShape(12.dp)
+							)
+							.clip(shape = RoundedCornerShape(12.dp))
+							.background(color = Color(0xFFFFFFFF))
+							.padding(vertical = 8.dp, horizontal = 10.dp)
+					) {
+						Text(
+							text = "${profile.difficulty.title} рівень",
+							color = Color(0xFF0F172A),
+							fontSize = 12.sp,
+							fontWeight = FontWeight.Bold
+						)
+					}
+					Column(
+						horizontalAlignment = Alignment.CenterHorizontally,
+						modifier = Modifier
+							.border(
+								width = 1.dp,
+								color = Color(0xFFE2E8F0),
+								shape = RoundedCornerShape(12.dp)
+							)
+							.clip(shape = RoundedCornerShape(12.dp))
+							.weight(1f)
+							.background(color = Color(0xFFFFFFFF))
+							.padding(vertical = 8.dp, horizontal = 6.dp)
+					) {
+						Text(
+							text = "${profile.sessionsPerWeek} $sessionsWord/тиждень",
+							color = Color(0xFF0F172A),
+							fontSize = 12.sp,
+							fontWeight = FontWeight.Bold,
+							maxLines = 1
+						)
+					}
+				}
+			}
+
+			Text(
+				text = "План автоматично адаптуватиметься щотижня залежно від твоїх результатів.",
+				color = Color(0xFF64748B),
+				fontSize = 14.sp,
+				lineHeight = 20.sp,
+				modifier = Modifier.padding(bottom = 48.dp, start = 24.dp)
+			)
+
+			// Кнопка Перейти до тренувань
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 28.dp, start = 24.dp)
+					.clip(shape = RoundedCornerShape(100.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFF0066CC))
+					.clickable { onFinishClick() }
+					.padding(vertical = 16.dp)
+			) {
+				Text(
+					text = "Перейти до тренувань",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Exercise_Details.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.SwimExercise
+
+@Composable
+fun Exercise_Details(
+	exercise: SwimExercise,
+	poolLengthMeters: Int,
+	onBackClick: () -> Unit,
+	onCompleteExercise: (SwimExercise) -> Unit
+) {
+	val parsedSteps = remember(exercise.techniqueTips) {
+		val parts = exercise.techniqueTips
+			.split("\n", ". ")
+			.map { it.trim().trimEnd('.') }
+			.filter { it.isNotBlank() }
+		if (parts.isNotEmpty()) parts else listOf(exercise.techniqueTips)
+	}
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 20.dp, bottom = 24.dp, start = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			Column(
+				modifier = Modifier
+					.padding(bottom = 20.dp)
+					.fillMaxWidth()
+			) {
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.clickable { onBackClick() }
+				) {
+					Text(
+						text = "←",
+						color = Color(0xFF0066CC),
+						fontSize = 24.sp,
+						modifier = Modifier.padding(end = 12.dp)
+					)
+					Text(
+						text = "Деталі вправи",
+						color = Color(0xFF0F172A),
+						fontSize = 18.sp,
+						fontWeight = FontWeight.Bold
+					)
+				}
+
+				// Векторний банер вправи без зовнішніх посилань
+				Box(
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.clip(RoundedCornerShape(14.dp))
+						.height(168.dp)
+						.fillMaxWidth()
+						.background(
+							brush = Brush.linearGradient(
+								colors = listOf(Color(0xFF0066CC), Color(0xFF0EA5E9))
+							)
+						)
+				) {
+					Canvas(modifier = Modifier.fillMaxSize()) {
+						val w = size.width
+						val h = size.height
+						drawCircle(
+							color = Color.White.copy(alpha = 0.08f),
+							radius = h * 0.7f,
+							center = Offset(w * 0.85f, h * 0.25f)
+						)
+						val wavePath = Path().apply {
+							moveTo(0f, h * 0.72f)
+							quadraticTo(w * 0.25f, h * 0.58f, w * 0.5f, h * 0.72f)
+							quadraticTo(w * 0.75f, h * 0.86f, w, h * 0.72f)
+						}
+						drawPath(
+							path = wavePath,
+							color = Color.White.copy(alpha = 0.25f),
+							style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+						)
+					}
+					Column(
+						verticalArrangement = Arrangement.SpaceBetween,
+						modifier = Modifier
+							.fillMaxSize()
+							.padding(18.dp)
+					) {
+						Surface(
+							shape = RoundedCornerShape(99.dp),
+							color = Color.White.copy(alpha = 0.2f)
+						) {
+							Text(
+								text = exercise.style.title.uppercase(),
+								color = Color.White,
+								fontSize = 11.sp,
+								fontWeight = FontWeight.Bold,
+								modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+							)
+						}
+						Text(
+							text = "${exercise.distanceMeters} м • ${exercise.durationMinutes} хв",
+							color = Color.White,
+							fontSize = 16.sp,
+							fontWeight = FontWeight.SemiBold
+						)
+					}
+				}
+
+				Column(
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.fillMaxWidth()
+				) {
+					Text(
+						text = exercise.name,
+						color = Color(0xFF0F172A),
+						fontSize = 24.sp,
+						lineHeight = 30.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(bottom = 8.dp)
+					)
+					Text(
+						text = "${exercise.style.title} • ${exercise.difficulty.title}",
+						color = Color(0xFF0066CC),
+						fontSize = 12.sp
+					)
+				}
+
+				Column(
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.fillMaxWidth()
+				) {
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.padding(bottom = 8.dp)
+							.fillMaxWidth()
+					) {
+						Column(
+							modifier = Modifier
+								.padding(end = 8.dp)
+								.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+								.clip(RoundedCornerShape(14.dp))
+								.weight(1f)
+								.background(Color(0xFFF8FAFC))
+								.padding(13.dp)
+						) {
+							Text("Дистанція", color = Color(0xFF64748B), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+							Text("${exercise.distanceMeters} м", color = Color(0xFF0F172A), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+						}
+						Column(
+							modifier = Modifier
+								.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+								.clip(RoundedCornerShape(14.dp))
+								.weight(1f)
+								.background(Color(0xFFF8FAFC))
+								.padding(13.dp)
+						) {
+							Text("Час", color = Color(0xFF64748B), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+							Text("${exercise.durationMinutes} хв", color = Color(0xFF0F172A), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+						}
+					}
+
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier.fillMaxWidth()
+					) {
+						Column(
+							modifier = Modifier
+								.padding(end = 8.dp)
+								.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+								.clip(RoundedCornerShape(14.dp))
+								.weight(1f)
+								.background(Color(0xFFF8FAFC))
+								.padding(13.dp)
+						) {
+							Text("Інвентар", color = Color(0xFF64748B), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+							Text(exercise.equipment.ifBlank { "Без інвентарю" }, color = Color(0xFF0F172A), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+						}
+						Column(
+							modifier = Modifier
+								.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+								.clip(RoundedCornerShape(14.dp))
+								.weight(1f)
+								.background(Color(0xFFF8FAFC))
+								.padding(13.dp)
+						) {
+							Text("Басейн", color = Color(0xFF64748B), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+							Text("$poolLengthMeters м", color = Color(0xFF0F172A), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+						}
+					}
+				}
+
+				Column(
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.fillMaxWidth()
+				) {
+					Text(
+						text = "Техніка виконання",
+						color = Color(0xFF0F172A),
+						fontSize = 18.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(bottom = 12.dp)
+					)
+					parsedSteps.forEachIndexed { index, stepText ->
+						val stepNumber = (index + 1).toString().padStart(2, '0')
+						Row(
+							modifier = Modifier
+								.padding(bottom = if (index < parsedSteps.lastIndex) 12.dp else 0.dp)
+								.fillMaxWidth()
+						) {
+							Text(
+								text = stepNumber,
+								color = Color(0xFF0066CC),
+								fontSize = 18.sp,
+								fontWeight = FontWeight.Medium,
+								modifier = Modifier.padding(end = 15.dp)
+							)
+							Text(
+								text = stepText,
+								color = Color(0xFF64748B),
+								fontSize = 14.sp,
+								lineHeight = 20.sp,
+								modifier = Modifier.weight(1f)
+							)
+						}
+					}
+				}
+
+				Column(modifier = Modifier.fillMaxWidth()) {
+					Text(
+						text = "Опис вправи",
+						color = Color(0xFF0F172A),
+						fontSize = 14.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(bottom = 4.dp)
+					)
+					Text(
+						text = exercise.description,
+						color = Color(0xFF64748B),
+						fontSize = 12.sp,
+						lineHeight = 18.sp
+					)
+				}
+			}
+
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.clip(RoundedCornerShape(99.dp))
+					.fillMaxWidth()
+					.background(Color(0xFF0066CC))
+					.clickable { onCompleteExercise(exercise) }
+					.padding(vertical = 18.dp)
+			) {
+				Text(
+					text = "Позначити виконаним",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Greeting_Screen.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.R
+
+@Composable
+fun Greeting_Screen(
+	onStartClick: () -> Unit = {}
+) {
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 24.dp, start = 24.dp, end = 24.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			Image(
+				painter = painterResource(id = R.drawable.greeting_mockup),
+				contentDescription = "Персональний план відновлення",
+				contentScale = ContentScale.Crop,
+				modifier = Modifier
+					.padding(bottom = 40.dp)
+					.clip(shape = RoundedCornerShape(28.dp))
+					.height(430.dp)
+					.fillMaxWidth()
+			)
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 32.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Персональний план відновлення у плаванні",
+					color = Color(0xFF0F172A),
+					fontSize = 26.sp,
+					lineHeight = 32.sp,
+					fontWeight = FontWeight.Bold,
+					textAlign = TextAlign.Center,
+					modifier = Modifier.padding(bottom = 12.dp)
+				)
+				Text(
+					text = "Адаптивні програми тренувань, вправи на техніку та трекер прогресу саме під ваш рівень.",
+					color = Color(0xFF475569),
+					fontSize = 14.sp,
+					lineHeight = 20.sp,
+					textAlign = TextAlign.Center,
+					modifier = Modifier.padding(bottom = 20.dp)
+				)
+				Column(
+					horizontalAlignment = Alignment.CenterHorizontally,
+					modifier = Modifier
+						.padding(bottom = 12.dp)
+						.clip(shape = RoundedCornerShape(100.dp))
+						.fillMaxWidth()
+						.background(
+							color = Color(0xFF0066CC),
+							shape = RoundedCornerShape(100.dp)
+						)
+						.clickable { onStartClick() }
+						.padding(vertical = 15.dp)
+				) {
+					Text(
+						text = "Розпочати",
+						color = Color(0xFFFFFFFF),
+						fontSize = 16.sp,
+						fontWeight = FontWeight.SemiBold
+					)
+				}
+				Text(
+					text = "Опитування займе менше 1 хвилини",
+					color = Color(0xFF94A3B8),
+					fontSize = 11.sp
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: Log_Workout_Modal.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.Feeling
+import com.example.swimapp.domain.SwimStyle
+
+@Composable
+fun Log_Workout_Modal(
+	onDismiss: () -> Unit,
+	onSaveWorkout: (distanceMeters: Int, style: SwimStyle, feeling: Feeling) -> Unit
+) {
+	val distanceOptions = listOf(400, 500, 750, 1000)
+	val styleOptions = listOf(
+		SwimStyle.FREESTYLE,
+		SwimStyle.BREASTSTROKE,
+		SwimStyle.BACKSTROKE,
+		SwimStyle.MEDLEY
+	)
+	val feelingOptions = listOf(
+		Feeling.EASY,
+		Feeling.NORMAL,
+		Feeling.HARD
+	)
+
+	var selectedDistance by remember { mutableIntStateOf(500) }
+	var selectedStyle by remember { mutableStateOf(SwimStyle.FREESTYLE) }
+	var selectedFeeling by remember { mutableStateOf(Feeling.NORMAL) }
+
+	Box(
+		contentAlignment = Alignment.BottomCenter,
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0x5C0F172A))
+			.clickable(
+				interactionSource = remember { MutableInteractionSource() },
+				indication = null
+			) { onDismiss() }
+	) {
+		Column(
+			modifier = Modifier
+				.clip(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+				.fillMaxWidth()
+				.background(color = Color(0xFFFFFFFF))
+				.clickable(
+					interactionSource = remember { MutableInteractionSource() },
+					indication = null
+				) { /* блокуємо проклік на фон */ }
+				.navigationBarsPadding()
+				.padding(top = 12.dp, start = 24.dp, end = 24.dp)
+		) {
+			// Смужка-індикатор зверху шторки
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 20.dp)
+					.fillMaxWidth()
+			) {
+				Box(
+					modifier = Modifier
+						.clip(shape = RoundedCornerShape(99.dp))
+						.width(32.dp)
+						.height(4.dp)
+						.background(color = Color(0xFFCBD5E1))
+				)
+			}
+
+			// Заголовок і хрестик закриття
+			Row(
+				horizontalArrangement = Arrangement.SpaceBetween,
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.padding(bottom = 22.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Записати тренування",
+					color = Color(0xFF0F172A),
+					fontSize = 24.sp,
+					fontWeight = FontWeight.Bold
+				)
+				Text(
+					text = "×",
+					color = Color(0xFF64748B),
+					fontSize = 28.sp,
+					modifier = Modifier
+						.clickable { onDismiss() }
+						.padding(horizontal = 4.dp)
+				)
+			}
+
+			// Вибір дистанції
+			Column(
+				modifier = Modifier
+					.padding(bottom = 22.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Дистанція",
+					color = Color(0xFF0F172A),
+					fontSize = 14.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 8.dp)
+				)
+				Row(
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.fillMaxWidth()
+				) {
+					distanceOptions.forEach { distance ->
+						val isSelected = selectedDistance == distance
+						Column(
+							horizontalAlignment = Alignment.CenterHorizontally,
+							modifier = Modifier
+								.border(
+									width = 1.dp,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clip(shape = RoundedCornerShape(99.dp))
+								.background(
+									color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+								)
+								.clickable { selectedDistance = distance }
+								.padding(vertical = 9.dp, horizontal = 13.dp)
+						) {
+							Text(
+								text = "$distance м",
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+								fontSize = 14.sp,
+								fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+							)
+						}
+					}
+				}
+			}
+
+			// Вибір стилю плавання
+			Column(
+				modifier = Modifier
+					.padding(bottom = 22.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Стиль плавання",
+					color = Color(0xFF0F172A),
+					fontSize = 14.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 8.dp)
+				)
+				Row(
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.fillMaxWidth()
+				) {
+					styleOptions.forEach { style ->
+						val isSelected = selectedStyle == style
+						val isWide = style == SwimStyle.BACKSTROKE || style == SwimStyle.MEDLEY
+						Column(
+							horizontalAlignment = Alignment.CenterHorizontally,
+							modifier = Modifier
+								.border(
+									width = 1.dp,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clip(shape = RoundedCornerShape(99.dp))
+								.then(if (isWide) Modifier.weight(1f) else Modifier)
+								.background(
+									color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+								)
+								.clickable { selectedStyle = style }
+								.padding(
+									vertical = 9.dp,
+									horizontal = if (isWide) 6.dp else 13.dp
+								)
+						) {
+							Text(
+								text = style.title,
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+								fontSize = 14.sp,
+								maxLines = 1,
+								fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+							)
+						}
+					}
+				}
+			}
+
+			// Вибір самопочуття
+			Column(
+				modifier = Modifier
+					.padding(bottom = 24.dp)
+					.fillMaxWidth()
+			) {
+				Text(
+					text = "Самопочуття",
+					color = Color(0xFF0F172A),
+					fontSize = 14.sp,
+					fontWeight = FontWeight.Bold,
+					modifier = Modifier.padding(bottom = 8.dp)
+				)
+				Row(
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier.fillMaxWidth()
+				) {
+					feelingOptions.forEach { feeling ->
+						val isSelected = selectedFeeling == feeling
+						Column(
+							horizontalAlignment = Alignment.CenterHorizontally,
+							modifier = Modifier
+								.border(
+									width = 1.dp,
+									color = if (isSelected) Color(0xFF0066CC) else Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(99.dp)
+								)
+								.clip(shape = RoundedCornerShape(99.dp))
+								.background(
+									color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFFFFFFF)
+								)
+								.clickable { selectedFeeling = feeling }
+								.padding(vertical = 9.dp, horizontal = 13.dp)
+						) {
+							Text(
+								text = feeling.title,
+								color = if (isSelected) Color(0xFF0066CC) else Color(0xFF64748B),
+								fontSize = 14.sp,
+								fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+							)
+						}
+					}
+				}
+			}
+
+			// Кнопка збереження
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				modifier = Modifier
+					.padding(bottom = 24.dp)
+					.clip(shape = RoundedCornerShape(99.dp))
+					.fillMaxWidth()
+					.background(color = Color(0xFF0066CC))
+					.clickable {
+						onSaveWorkout(selectedDistance, selectedStyle, selectedFeeling)
+					}
+					.padding(vertical = 16.dp)
+			) {
+				Text(
+					text = "Зберегти в трекер",
+					color = Color(0xFFFFFFFF),
+					fontSize = 16.sp,
+					fontWeight = FontWeight.SemiBold
+				)
+			}
+		}
+	}
+}
+
+// ==================== айл: My_Plan.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.PlannedWorkout
+import com.example.swimapp.ui.screens.SwimAppUiState
+
+@Composable
+fun My_Plan(
+	uiState: SwimAppUiState,
+	onToggleWorkout: (PlannedWorkout) -> Unit,
+	onOpenExercise: (Int) -> Unit,
+	onRefresh: () -> Unit,
+	onNavigateTab: (Int) -> Unit
+) {
+	val plan = uiState.weeklyPlan
+	val completedCount = plan.count { it.isCompleted }
+	val firstUncompletedIndex = plan.indexOfFirst { !it.isCompleted }
+	val progress = if (plan.isNotEmpty()) completedCount.toFloat() / plan.size else 0f
+	val poolLength = uiState.userProfile?.poolLengthMeters ?: 25
+	val difficultyTitle = uiState.userProfile?.difficulty?.title ?: "Базовий"
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 20.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			Column(
+				modifier = Modifier
+					.padding(bottom = 24.dp, start = 24.dp, end = 24.dp)
+					.fillMaxWidth()
+			) {
+				Row(
+					horizontalArrangement = Arrangement.SpaceBetween,
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 24.dp)
+						.fillMaxWidth()
+				) {
+					Text(
+						text = "Мій план",
+						color = Color(0xFF0F172A),
+						fontSize = 24.sp,
+						fontWeight = FontWeight.Bold
+					)
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.clip(shape = RoundedCornerShape(99.dp))
+							.background(
+								color = if (uiState.isOnline) Color(0xFFF0FDF4) else Color(0xFFEFF6FF),
+								shape = RoundedCornerShape(99.dp)
+							)
+							.clickable { onRefresh() }
+							.padding(vertical = 6.dp, horizontal = 10.dp)
+					) {
+						Box(
+							modifier = Modifier
+								.padding(end = 6.dp)
+								.size(7.dp)
+								.clip(CircleShape)
+								.background(
+									color = if (uiState.isOnline) Color(0xFF15803D) else Color(0xFF0066CC)
+								)
+						)
+						Text(
+							text = if (uiState.isOnline) "Firebase: Онлайн" else "Офлайн кеш",
+							color = if (uiState.isOnline) Color(0xFF15803D) else Color(0xFF0066CC),
+							fontSize = 11.sp,
+							fontWeight = FontWeight.Medium
+						)
+					}
+				}
+
+				// Синя картка тижневого прогресу
+				Column(
+					modifier = Modifier
+						.padding(bottom = 24.dp)
+						.border(
+							width = 1.dp,
+							color = Color(0xFF0066CC),
+							shape = RoundedCornerShape(14.dp)
+						)
+						.clip(shape = RoundedCornerShape(14.dp))
+						.fillMaxWidth()
+						.background(
+							color = Color(0xFFEFF6FF),
+							shape = RoundedCornerShape(14.dp)
+						)
+						.padding(top = 17.dp, bottom = 17.dp, end = 17.dp)
+				) {
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.padding(bottom = 12.dp, start = 17.dp)
+							.fillMaxWidth()
+					) {
+						Box(
+							contentAlignment = Alignment.Center,
+							modifier = Modifier
+								.padding(end = 12.dp)
+								.clip(RoundedCornerShape(10.dp))
+								.size(36.dp)
+								.background(Color.White)
+						) {
+							Icon(
+								imageVector = Icons.Rounded.Star,
+								contentDescription = null,
+								tint = Color(0xFF0066CC),
+								modifier = Modifier.size(20.dp)
+							)
+						}
+						Text(
+							text = "Тиждень 1. Відновлення дихання",
+							color = Color(0xFF0F172A),
+							fontSize = 20.sp,
+							lineHeight = 25.sp,
+							fontWeight = FontWeight.Bold,
+							modifier = Modifier.weight(1f)
+						)
+					}
+					Text(
+						text = "$completedCount з ${plan.size} тренувань",
+						color = Color(0xFF0066CC),
+						fontSize = 14.sp,
+						fontWeight = FontWeight.Medium,
+						modifier = Modifier.padding(bottom = 11.dp, start = 17.dp)
+					)
+					Box(
+						modifier = Modifier
+							.padding(bottom = 12.dp, start = 17.dp)
+							.clip(shape = RoundedCornerShape(4.dp))
+							.fillMaxWidth()
+							.height(6.dp)
+							.background(color = Color(0xFFDBEAFE))
+					) {
+						Box(
+							modifier = Modifier
+								.clip(shape = RoundedCornerShape(4.dp))
+								.fillMaxWidth(progress.coerceIn(0.04f, 1f))
+								.height(6.dp)
+								.background(color = Color(0xFF0066CC))
+						)
+					}
+					Row(
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier
+							.padding(start = 17.dp)
+							.fillMaxWidth()
+					) {
+						Column(
+							modifier = Modifier
+								.padding(end = 8.dp)
+								.clip(shape = RoundedCornerShape(99.dp))
+								.background(color = Color(0xFFFFFFFF))
+								.padding(vertical = 5.dp, horizontal = 12.dp)
+						) {
+							Text(
+								text = "Басейн $poolLength м",
+								color = Color(0xFF0066CC),
+								fontSize = 12.sp
+							)
+						}
+						Column(
+							modifier = Modifier
+								.clip(shape = RoundedCornerShape(99.dp))
+								.background(color = Color(0xFFFFFFFF))
+								.padding(vertical = 5.dp, horizontal = 12.dp)
+						) {
+							Text(
+								text = "$difficultyTitle рівень",
+								color = Color(0xFF0066CC),
+								fontSize = 12.sp
+							)
+						}
+					}
+				}
+
+				// Список тренувань на тиждень
+				Column(modifier = Modifier.fillMaxWidth()) {
+					Text(
+						text = "Програма на тиждень",
+						color = Color(0xFF0F172A),
+						fontSize = 18.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(bottom = 12.dp)
+					)
+
+					plan.forEachIndexed { index, workout ->
+						Column(
+							modifier = Modifier
+								.padding(bottom = 12.dp)
+								.border(
+									width = 1.dp,
+									color = Color(0xFFE2E8F0),
+									shape = RoundedCornerShape(14.dp)
+								)
+								.clip(shape = RoundedCornerShape(14.dp))
+								.fillMaxWidth()
+								.background(color = Color(0xFFFFFFFF))
+								.clickable { onOpenExercise(workout.exerciseId) }
+								.padding(top = 17.dp, bottom = 17.dp, end = 17.dp)
+						) {
+							Text(
+								text = "0${workout.orderNumber} • ${workout.title}",
+								color = Color(0xFF0F172A),
+								fontSize = 16.sp,
+								fontWeight = FontWeight.Bold,
+								modifier = Modifier.padding(bottom = 12.dp, start = 17.dp)
+							)
+							Row(
+								horizontalArrangement = Arrangement.SpaceBetween,
+								verticalAlignment = Alignment.CenterVertically,
+								modifier = Modifier
+									.padding(start = 17.dp)
+									.fillMaxWidth()
+							) {
+								Text(
+									text = "${workout.targetDistanceMeters} м • ${workout.durationMinutes} хв",
+									color = Color(0xFF64748B),
+									fontSize = 14.sp
+								)
+
+								when {
+									workout.isCompleted -> {
+										Column(
+											modifier = Modifier
+												.clip(shape = RoundedCornerShape(99.dp))
+												.background(color = Color(0xFFF0FDF4))
+												.clickable { onToggleWorkout(workout) }
+												.padding(vertical = 6.dp, horizontal = 12.dp)
+										) {
+											Text(
+												text = "Виконано",
+												color = Color(0xFF15803D),
+												fontSize = 12.sp,
+												fontWeight = FontWeight.Medium
+											)
+										}
+									}
+
+									index == firstUncompletedIndex -> {
+										Column(
+											modifier = Modifier
+												.clip(shape = RoundedCornerShape(99.dp))
+												.background(color = Color(0xFF0066CC))
+												.clickable { onToggleWorkout(workout) }
+												.padding(vertical = 6.dp, horizontal = 12.dp)
+										) {
+											Text(
+												text = "Розпочати",
+												color = Color(0xFFFFFFFF),
+												fontSize = 12.sp,
+												fontWeight = FontWeight.Medium
+											)
+										}
+									}
+
+									else -> {
+										Column(
+											modifier = Modifier
+												.border(
+													width = 1.dp,
+													color = Color(0xFFE2E8F0),
+													shape = RoundedCornerShape(99.dp)
+												)
+												.clip(shape = RoundedCornerShape(99.dp))
+												.background(color = Color(0xFFFFFFFF))
+												.clickable { onToggleWorkout(workout) }
+												.padding(vertical = 7.dp, horizontal = 13.dp)
+										) {
+											Text(
+												text = "Заплановано",
+												color = Color(0xFF64748B),
+												fontSize = 12.sp
+											)
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Закріплена нижня панель навігації
+		FigmaBottomBar(selectedTab = 0, onNavigateTab = onNavigateTab)
+	}
+}
+
+// ==================== айл: Tracker.kt ====================
+package com.example.swimapp.ui.figma
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import com.example.swimapp.domain.Feeling
+import com.example.swimapp.ui.screens.SwimAppUiState
+
+@Composable
+fun Tracker(
+	uiState: SwimAppUiState,
+	onOpenLogModal: () -> Unit,
+	onNavigateTab: (Int) -> Unit
+) {
+	val logs = uiState.workoutLogs
+	val totalDistance = logs.sumOf { it.distanceMeters }
+	val formattedDistance = remember(totalDistance) {
+		totalDistance.toString()
+			.reversed()
+			.chunked(3)
+			.joinToString(" ")
+			.reversed() + " м"
+	}
+
+	val completedPlanCount = uiState.weeklyPlan.count { it.isCompleted }
+	val recoveryPercent = if (uiState.weeklyPlan.isNotEmpty()) {
+		((completedPlanCount.toFloat() / uiState.weeklyPlan.size) * 100).toInt()
+	} else {
+		(logs.size * 15).coerceAtMost(100)
+	}
+
+	val streakWeeks = ((logs.size / 3) + 1).coerceAtLeast(1)
+	val weekDays = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
+	val activeDays = remember(logs) {
+		val matched = weekDays.filter { day ->
+			logs.any { it.dateLabel.contains(day, ignoreCase = true) }
+		}.toSet()
+		matched.ifEmpty {
+			weekDays.take(logs.size.coerceIn(0, 7)).toSet()
+		}
+	}
+
+	Column(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(color = Color(0xFFFFFFFF))
+			.statusBarsPadding()
+			.navigationBarsPadding()
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.padding(top = 20.dp)
+				.verticalScroll(rememberScrollState())
+		) {
+			Column(
+				modifier = Modifier
+					.padding(bottom = 24.dp, start = 24.dp, end = 24.dp)
+					.fillMaxWidth()
+			) {
+				// Заголовок і кнопка + Запис
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.fillMaxWidth()
+				) {
+					Text(
+						text = "Трекер тренувань і звичок",
+						color = Color(0xFF0F172A),
+						fontSize = 24.sp,
+						lineHeight = 30.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier
+							.padding(end = 12.dp)
+							.weight(1f)
+					)
+					Column(
+						modifier = Modifier
+							.clip(shape = RoundedCornerShape(99.dp))
+							.background(color = Color(0xFF0066CC))
+							.clickable { onOpenLogModal() }
+							.padding(vertical = 8.dp, horizontal = 14.dp)
+					) {
+						Text(
+							text = "+ Запис",
+							color = Color(0xFFFFFFFF),
+							fontSize = 12.sp,
+							fontWeight = FontWeight.SemiBold
+						)
+					}
+				}
+
+				// Синя картка серії та днів тижня
+				Column(
+					modifier = Modifier
+						.padding(bottom = 16.dp)
+						.border(
+							width = 1.dp,
+							color = Color(0xFF0066CC),
+							shape = RoundedCornerShape(14.dp)
+						)
+						.clip(shape = RoundedCornerShape(14.dp))
+						.fillMaxWidth()
+						.background(color = Color(0xFFEFF6FF))
+						.padding(vertical = 17.dp, horizontal = 17.dp)
+				) {
+					Text(
+						text = "Серія: $streakWeeks тижні поспіль",
+						color = Color(0xFF0F172A),
+						fontSize = 18.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(bottom = 8.dp)
+					)
+					Text(
+						text = "Кожен заплив наближає до мети",
+						color = Color(0xFF64748B),
+						fontSize = 12.sp,
+						modifier = Modifier.padding(bottom = 12.dp)
+					)
+					Row(
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						modifier = Modifier.fillMaxWidth()
+					) {
+						weekDays.forEach { day ->
+							val isActive = day in activeDays
+							Column(
+								horizontalAlignment = Alignment.CenterHorizontally,
+								modifier = Modifier
+									.clip(shape = RoundedCornerShape(99.dp))
+									.weight(1f)
+									.background(
+										color = if (isActive) Color(0xFF0066CC) else Color(0xFFFFFFFF)
+									)
+									.padding(vertical = 8.dp)
+							) {
+								Text(
+									text = day,
+									color = if (isActive) Color(0xFFFFFFFF) else Color(0xFF64748B),
+									fontSize = 12.sp,
+									fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal
+								)
+							}
+						}
+					}
+				}
+
+				// 3 колонки статистики
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
+						.padding(bottom = 20.dp)
+						.fillMaxWidth()
+				) {
+					Column(
+						modifier = Modifier
+							.padding(end = 8.dp)
+							.weight(1f)
+					) {
+						Text(
+							text = formattedDistance,
+							color = Color(0xFF0066CC),
+							fontSize = 22.sp,
+							fontWeight = FontWeight.Bold,
+							modifier = Modifier.padding(bottom = 4.dp)
+						)
+						Text(
+							text = "Дистанція",
+							color = Color(0xFF64748B),
+							fontSize = 12.sp
+						)
+					}
+					Column(
+						modifier = Modifier
+							.padding(end = 9.dp)
+							.weight(1f)
+					) {
+						Text(
+							text = logs.size.toString(),
+							color = Color(0xFF0066CC),
+							fontSize = 22.sp,
+							fontWeight = FontWeight.Bold,
+							modifier = Modifier.padding(bottom = 4.dp)
+						)
+						Text(
+							text = "Тренувань",
+							color = Color(0xFF64748B),
+							fontSize = 12.sp
+						)
+					}
+					Column(modifier = Modifier.weight(1f)) {
+						Text(
+							text = "$recoveryPercent%",
+							color = Color(0xFF0066CC),
+							fontSize = 22.sp,
+							fontWeight = FontWeight.Bold,
+							modifier = Modifier.padding(bottom = 4.dp)
+						)
+						Text(
+							text = "Відновлення",
+							color = Color(0xFF64748B),
+							fontSize = 12.sp
+						)
+					}
+				}
+
+				// Історія занять
+				Column(modifier = Modifier.fillMaxWidth()) {
+					Text(
+						text = "Історія занять",
+						color = Color(0xFF0F172A),
+						fontSize = 18.sp,
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(bottom = 12.dp)
+					)
+
+					if (logs.isEmpty()) {
+						Text(
+							text = "Поки немає записаних тренувань. Натисніть «+ Запис», щоб додати перший заплив.",
+							color = Color(0xFF64748B),
+							fontSize = 14.sp,
+							lineHeight = 20.sp,
+							modifier = Modifier.padding(vertical = 12.dp)
+						)
+					} else {
+						logs.forEach { log ->
+							val (badgeBg, badgeText) = when (log.feeling) {
+								Feeling.EASY -> Color(0xFFF0FDF4) to Color(0xFF15803D)
+								Feeling.NORMAL -> Color(0xFFEFF6FF) to Color(0xFF0066CC)
+								Feeling.HARD -> Color(0xFFFEF2F2) to Color(0xFFDC2626)
+							}
+
+							Column(
+								modifier = Modifier
+									.padding(bottom = 12.dp)
+									.border(
+										width = 1.dp,
+										color = Color(0xFFE2E8F0),
+										shape = RoundedCornerShape(14.dp)
+									)
+									.clip(shape = RoundedCornerShape(14.dp))
+									.fillMaxWidth()
+									.background(color = Color(0xFFFFFFFF))
+									.padding(vertical = 17.dp, horizontal = 17.dp)
+							) {
+								Text(
+									text = log.dateLabel,
+									color = Color(0xFF64748B),
+									fontSize = 12.sp,
+									modifier = Modifier.padding(bottom = 8.dp)
+								)
+								Text(
+									text = log.title,
+									color = Color(0xFF0F172A),
+									fontSize = 16.sp,
+									fontWeight = FontWeight.Bold,
+									modifier = Modifier.padding(bottom = 8.dp)
+								)
+								Row(
+									horizontalArrangement = Arrangement.SpaceBetween,
+									verticalAlignment = Alignment.CenterVertically,
+									modifier = Modifier.fillMaxWidth()
+								) {
+									Text(
+										text = "${log.distanceMeters} м • ${log.durationMinutes} хв",
+										color = Color(0xFF64748B),
+										fontSize = 14.sp
+									)
+									Column(
+										modifier = Modifier
+											.clip(shape = RoundedCornerShape(99.dp))
+											.background(color = badgeBg)
+											.padding(vertical = 6.dp, horizontal = 12.dp)
+									) {
+										Text(
+											text = log.feeling.title,
+											color = badgeText,
+											fontSize = 12.sp,
+											fontWeight = FontWeight.Medium
+										)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Закріплена нижня панель навігації
+		FigmaBottomBar(selectedTab = 2, onNavigateTab = onNavigateTab)
+	}
+}
+
+// ==================== айл: MainScreens.kt ====================
+package com.example.swimapp.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.swimapp.domain.Feeling
+import com.example.swimapp.domain.PlannedWorkout
+import com.example.swimapp.domain.SwimExercise
+import com.example.swimapp.domain.SwimGuide
+import com.example.swimapp.domain.SwimStyle
+import com.example.swimapp.ui.theme.*
+
+@Composable
+fun MainAppFlow(
+    uiState: SwimAppUiState,
+    viewModel: MainViewModel
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var openedExerciseId by remember { mutableStateOf<Int?>(null) }
+    var openedGuideId by remember { mutableStateOf<Int?>(null) }
+    var showLogModal by remember { mutableStateOf(false) }
+
+    val openedExercise = uiState.exercises.find { it.id == openedExerciseId }
+    val openedGuide = uiState.guides.find { it.id == openedGuideId }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            openedExercise != null -> {
+                com.example.swimapp.ui.figma.Exercise_Details(
+                    exercise = openedExercise,
+                    poolLengthMeters = uiState.userProfile?.poolLengthMeters ?: 25,
+                    onBackClick = { openedExerciseId = null },
+                    onCompleteExercise = { exercise ->
+                        val matchingWorkout = uiState.weeklyPlan.firstOrNull {
+                            it.exerciseId == exercise.id && !it.isCompleted
+                        }
+                        if (matchingWorkout != null) {
+                            viewModel.toggleWorkoutCompleted(matchingWorkout)
+                        } else {
+                            viewModel.logCustomWorkout(
+                                distanceMeters = exercise.distanceMeters,
+                                style = exercise.style,
+                                feeling = com.example.swimapp.domain.Feeling.NORMAL
+                            )
+                        }
+                        openedExerciseId = null
+                        selectedTab = 2
+                    }
+                )
+            }
+
+            openedGuide != null -> {
+                GuideDetailsScreen(
+                    guide = openedGuide,
+                    onBackClick = { openedGuideId = null }
+                )
+            }
+
+            selectedTab == 0 -> {
+                com.example.swimapp.ui.figma.My_Plan(
+                    uiState = uiState,
+                    onToggleWorkout = { viewModel.toggleWorkoutCompleted(it) },
+                    onOpenExercise = { openedExerciseId = it },
+                    onRefresh = { viewModel.refreshData() },
+                    onNavigateTab = { selectedTab = it }
+                )
+            }
+
+            selectedTab == 1 -> {
+                if (uiState.catalogTabIndex == 0) {
+                    com.example.swimapp.ui.figma.Catalog_Exercises(
+                        exercises = uiState.exercises,
+                        searchQuery = uiState.searchQuery,
+                        selectedStyle = uiState.selectedStyleFilter,
+                        onSearchChange = { viewModel.onSearchQueryChange(it) },
+                        onStyleChange = { viewModel.onStyleFilterChange(it) },
+                        onSwitchToGuides = { viewModel.onCatalogTabChange(1) },
+                        onOpenExercise = { openedExerciseId = it },
+                        onNavigateTab = { selectedTab = it }
+                    )
+                } else {
+                    com.example.swimapp.ui.figma.Catalog_Guides(
+                        guides = uiState.guides,
+                        searchQuery = uiState.searchQuery,
+                        selectedStyle = uiState.selectedStyleFilter,
+                        onSearchChange = { viewModel.onSearchQueryChange(it) },
+                        onStyleChange = { viewModel.onStyleFilterChange(it) },
+                        onSwitchToExercises = { viewModel.onCatalogTabChange(0) },
+                        onOpenGuide = { openedGuideId = it },
+                        onNavigateTab = { selectedTab = it }
+                    )
+                }
+            }
+
+            else -> {
+                com.example.swimapp.ui.figma.Tracker(
+                    uiState = uiState,
+                    onOpenLogModal = { showLogModal = true },
+                    onNavigateTab = { selectedTab = it }
+                )
+            }
+        }
+
+        if (showLogModal) {
+            com.example.swimapp.ui.figma.Log_Workout_Modal(
+                onDismiss = { showLogModal = false },
+                onSaveWorkout = { distance, style, feeling ->
+                    viewModel.logCustomWorkout(
+                        distanceMeters = distance,
+                        style = style,
+                        feeling = feeling
+                    )
+                    showLogModal = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MyPlanScreen(
+    uiState: SwimAppUiState,
+    onToggleWorkout: (PlannedWorkout) -> Unit,
+    onOpenExercise: (Int) -> Unit,
+    onRefresh: () -> Unit
+) {
+    val plan = uiState.weeklyPlan
+    val completedCount = plan.count { it.isCompleted }
+    val progress = if (plan.isNotEmpty()) completedCount.toFloat() / plan.size else 0f
+    val poolLength = uiState.userProfile?.poolLengthMeters ?: 25
+    val difficultyTitle = uiState.userProfile?.difficulty?.title ?: "Початковий"
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Мій план",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SwimTextPrimary
+                )
+                Surface(
+                    modifier = Modifier.clickable { onRefresh() },
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (uiState.isOnline) SwimSuccessContainer else SwimIceContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (uiState.isOnline) SwimSuccessGreen else SwimBluePrimary)
+                        )
+                        Text(
+                            text = if (uiState.isOnline) "Firebase Online" else "Офлайн кеш",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (uiState.isOnline) SwimSuccessGreen else SwimBluePrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = SwimIceContainer,
+                border = BorderStroke(1.5.dp, SwimBluePrimary)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Тиждень 1. Відновлення дихання",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SwimTextPrimary
+                    )
+                    Text(
+                        text = "$completedCount з ${plan.size} тренувань виконано",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SwimBluePrimary
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = SwimBluePrimary,
+                        trackColor = Color.White
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TagChip(text = "Басейн $poolLength м")
+                        TagChip(text = "$difficultyTitle рівень")
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Програма на тиждень",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = SwimTextPrimary
+            )
+        }
+
+        items(plan, key = { it.id }) { workout ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenExercise(workout.exerciseId) },
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, SwimOutline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "0${workout.orderNumber} • ${workout.title}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SwimTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "${workout.targetDistanceMeters} м • ${workout.durationMinutes} хв",
+                            fontSize = 13.sp,
+                            color = SwimTextSecondary
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    if (workout.isCompleted) {
+                        Surface(
+                            modifier = Modifier.clickable { onToggleWorkout(workout) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = SwimSuccessContainer
+                        ) {
+                            Text(
+                                text = "Виконано",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SwimSuccessGreen
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { onToggleWorkout(workout) },
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SwimBluePrimary)
+                        ) {
+                            Text("Позначити", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogScreen(
+    uiState: SwimAppUiState,
+    onTabChange: (Int) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onStyleChange: (SwimStyle?) -> Unit,
+    onOpenExercise: (Int) -> Unit,
+    onOpenGuide: (Int) -> Unit
+) {
+    val styleFilters = listOf(
+        null to "Усі",
+        SwimStyle.BREATHING to "Дихання",
+        SwimStyle.FREESTYLE to "Кроль",
+        SwimStyle.BREASTSTROKE to "Брас",
+        SwimStyle.BACKSTROKE to "На спині"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp)
+    ) {
+        Text(
+            text = "Каталог гайдів та вправ",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = SwimTextPrimary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = SwimIceContainer,
+            border = BorderStroke(1.dp, SwimOutline)
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                listOf("Вправи", "Навчальні гайди").forEachIndexed { index, title ->
+                    val selected = uiState.catalogTabIndex == index
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onTabChange(index) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (selected) SwimBluePrimary else Color.Transparent
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else SwimTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = uiState.searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = { Text("Пошук вправи або стилю...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (uiState.catalogTabIndex == 0) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                styleFilters.forEach { (style, label) ->
+                    FilterChip(
+                        selected = uiState.selectedStyleFilter == style,
+                        onClick = { onStyleChange(style) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (uiState.catalogTabIndex == 0) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                items(uiState.exercises, key = { it.id }) { exercise ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenExercise(exercise.id) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, SwimOutline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = "0${exercise.id}",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SwimBluePrimary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = exercise.name,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SwimTextPrimary
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = exercise.description,
+                                    fontSize = 13.sp,
+                                    color = SwimTextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = exercise.style.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SwimBluePrimary
+                                    )
+                                    Text(
+                                        text = "${exercise.distanceMeters} м",
+                                        fontSize = 12.sp,
+                                        color = SwimTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                items(uiState.guides, key = { it.id }) { guide ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenGuide(guide.id) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, SwimOutline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TagChip(text = guide.category)
+                                Text(
+                                    text = "${guide.readTimeMinutes} хв",
+                                    fontSize = 12.sp,
+                                    color = SwimTextSecondary
+                                )
+                            }
+                            Text(
+                                text = guide.title,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SwimTextPrimary
+                            )
+                            Text(
+                                text = guide.levelTitle,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SwimBluePrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackerScreen(
+    uiState: SwimAppUiState,
+    onOpenLogModal: () -> Unit
+) {
+    val logs = uiState.workoutLogs
+    val plan = uiState.weeklyPlan
+    val totalDistance = logs.sumOf { it.distanceMeters }
+    val completionPercent = if (plan.isNotEmpty()) {
+        (plan.count { it.isCompleted } * 100) / plan.size
+    } else 0
+    val days = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
+    val activeDaysCount = logs.size.coerceIn(1, 7)
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Трекер тренувань",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SwimTextPrimary
+                )
+                Button(
+                    onClick = onOpenLogModal,
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SwimBluePrimary)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Запис", fontSize = 13.sp)
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = SwimIceContainer,
+                border = BorderStroke(1.dp, SwimOutline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Активність цього тижня",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SwimTextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        days.forEachIndexed { index, day ->
+                            val active = index < activeDaysCount
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) SwimBluePrimary else Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = day,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Color.White else SwimTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StatBox(
+                    value = "$totalDistance м",
+                    label = "Дистанція",
+                    modifier = Modifier.weight(1f)
+                )
+                StatBox(
+                    value = "${logs.size}",
+                    label = "Тренувань",
+                    modifier = Modifier.weight(1f)
+                )
+                StatBox(
+                    value = "$completionPercent%",
+                    label = "Виконано",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = "Історія занять",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = SwimTextPrimary
+            )
+        }
+
+        if (logs.isEmpty()) {
+            item {
+                Text(
+                    text = "Поки немає записаних тренувань. Натисніть «+ Запис» або позначте вправу у плані.",
+                    fontSize = 14.sp,
+                    color = SwimTextSecondary
+                )
+            }
+        } else {
+            items(logs, key = { it.id }) { log ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, SwimOutline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = log.dateLabel,
+                                fontSize = 11.sp,
+                                color = SwimTextSecondary
+                            )
+                            Text(
+                                text = log.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SwimTextPrimary
+                            )
+                            Text(
+                                text = "${log.distanceMeters} м • ${log.durationMinutes} хв • ${log.style.title}",
+                                fontSize = 12.sp,
+                                color = SwimTextSecondary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SwimIceContainer
+                        ) {
+                            Text(
+                                text = log.feeling.title,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SwimBluePrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExerciseDetailsScreen(
+    exercise: SwimExercise,
+    poolLength: Int,
+    onBackClick: () -> Unit,
+    onAddToPlanClick: () -> Unit
+) {
+    val context = LocalContext.current
+    Scaffold(
+        containerColor = SwimBackground,
+        topBar = {
+            TopAppBar(
+                title = { Text("Деталі вправи", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    TextButton(onClick = onBackClick) {
+                        Text("← Назад", color = SwimBluePrimary)
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = exercise.name,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = SwimTextPrimary
+            )
+            Text(
+                text = "${exercise.style.title} • ${exercise.difficulty.title}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SwimBluePrimary
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatBox("Дистанція", "${exercise.distanceMeters} м", Modifier.weight(1f), invert = true)
+                StatBox("Час", "${exercise.durationMinutes} хв", Modifier.weight(1f), invert = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatBox("Інвентар", exercise.equipment, Modifier.weight(1f), invert = true)
+                StatBox("Басейн", "$poolLength м", Modifier.weight(1f), invert = true)
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = SwimIceSurface,
+                border = BorderStroke(1.dp, SwimOutline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Техніка виконання",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SwimTextPrimary
+                    )
+                    Text(
+                        text = exercise.techniqueTips,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = SwimTextSecondary
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    onAddToPlanClick()
+                    Toast.makeText(context, "Додано у «Мій план»", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SwimBluePrimary)
+            ) {
+                Text("Додати у мій план", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GuideDetailsScreen(
+    guide: SwimGuide,
+    onBackClick: () -> Unit
+) {
+    Scaffold(
+        containerColor = SwimBackground,
+        topBar = {
+            TopAppBar(
+                title = { Text("Навчальний гайд", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    TextButton(onClick = onBackClick) {
+                        Text("← Назад", color = SwimBluePrimary)
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TagChip(text = guide.category)
+                TagChip(text = "${guide.readTimeMinutes} хв читання")
+            }
+            Text(
+                text = guide.title,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = SwimTextPrimary
+            )
+            Text(
+                text = guide.summary,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                color = SwimTextSecondary
+            )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = SwimIceContainer,
+                border = BorderStroke(1.dp, SwimOutline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Ключові поради",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SwimTextPrimary
+                    )
+                    guide.keyPoints.forEachIndexed { idx, point ->
+                        Text(
+                            text = "0${idx + 1}. $point",
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = SwimTextPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LogWorkoutBottomSheet(
+    onDismiss: () -> Unit,
+    onSave: (Int, SwimStyle, Feeling) -> Unit
+) {
+    var selectedDistance by remember { mutableIntStateOf(500) }
+    var selectedStyle by remember { mutableStateOf(SwimStyle.FREESTYLE) }
+    var selectedFeeling by remember { mutableStateOf(Feeling.NORMAL) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Записати тренування",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SwimTextPrimary
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = null)
+                }
+            }
+
+            Text("Дистанція", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SwimTextSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(400, 500, 750, 1000).forEach { dist ->
+                    FilterChip(
+                        selected = selectedDistance == dist,
+                        onClick = { selectedDistance = dist },
+                        label = { Text("$dist м") }
+                    )
+                }
+            }
+
+            Text("Стиль плавання", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SwimTextSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    SwimStyle.FREESTYLE,
+                    SwimStyle.BREASTSTROKE,
+                    SwimStyle.BACKSTROKE,
+                    SwimStyle.MEDLEY
+                ).forEach { style ->
+                    FilterChip(
+                        selected = selectedStyle == style,
+                        onClick = { selectedStyle = style },
+                        label = { Text(style.title) }
+                    )
+                }
+            }
+
+            Text("Самопочуття", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SwimTextSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Feeling.entries.forEach { feeling ->
+                    FilterChip(
+                        selected = selectedFeeling == feeling,
+                        onClick = { selectedFeeling = feeling },
+                        label = { Text(feeling.title) }
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onSave(selectedDistance, selectedStyle, selectedFeeling) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SwimBluePrimary)
+            ) {
+                Text("Зберегти в трекер", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagChip(text: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, SwimOutline)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = SwimTextPrimary
+        )
+    }
+}
+
+@Composable
+private fun StatBox(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    invert: Boolean = false
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = SwimIceSurface,
+        border = BorderStroke(1.dp, SwimOutline)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = if (invert) value else label,
+                fontSize = 12.sp,
+                color = SwimTextSecondary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (invert) label else value,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = SwimBluePrimary
+            )
+        }
+    }
+}
+
+// ==================== айл: MainViewModel.kt ====================
+package com.example.swimapp.ui.screens
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.swimapp.domain.Difficulty
+import com.example.swimapp.domain.Feeling
+import com.example.swimapp.domain.PauseDuration
+import com.example.swimapp.domain.PlannedWorkout
+import com.example.swimapp.domain.SwimExercise
+import com.example.swimapp.domain.SwimGoal
+import com.example.swimapp.domain.SwimGuide
+import com.example.swimapp.domain.SwimRepository
+import com.example.swimapp.domain.SwimStyle
+import com.example.swimapp.domain.UserProfile
+import com.example.swimapp.domain.WorkoutLog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class SwimAppUiState(
+    val isProfileLoaded: Boolean = false,
+    val userProfile: UserProfile? = null,
+    val draftProfile: UserProfile = UserProfile(),
+    val exercises: List<SwimExercise> = emptyList(),
+    val guides: List<SwimGuide> = emptyList(),
+    val weeklyPlan: List<PlannedWorkout> = emptyList(),
+    val workoutLogs: List<WorkoutLog> = emptyList(),
+    val searchQuery: String = "",
+    val selectedStyleFilter: SwimStyle? = null,
+    val catalogTabIndex: Int = 0,
+    val isSyncing: Boolean = false,
+    val isOnline: Boolean = true
+)
+
+class MainViewModel(
+    private val repository: SwimRepository
+) : ViewModel() {
+
+    private val _draftProfile = MutableStateFlow(UserProfile())
+    private val _searchQuery = MutableStateFlow("")
+    private val _selectedStyle = MutableStateFlow<SwimStyle?>(null)
+    private val _catalogTab = MutableStateFlow(0)
+    private val _syncState = MutableStateFlow(Pair(false, true))
+
+    val uiState: StateFlow<SwimAppUiState> = combine(
+        repository.observeUserProfile(),
+        repository.observeExercises(),
+        repository.observeGuides(),
+        repository.observeWeeklyPlan(),
+        repository.observeWorkoutLogs(),
+        _draftProfile,
+        _searchQuery,
+        _selectedStyle,
+        _catalogTab,
+        _syncState
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[0] as UserProfile?
+        @Suppress("UNCHECKED_CAST")
+        val exercises = values[1] as List<SwimExercise>
+        @Suppress("UNCHECKED_CAST")
+        val guides = values[2] as List<SwimGuide>
+        @Suppress("UNCHECKED_CAST")
+        val plan = values[3] as List<PlannedWorkout>
+        @Suppress("UNCHECKED_CAST")
+        val logs = values[4] as List<WorkoutLog>
+        val draft = values[5] as UserProfile
+        val query = values[6] as String
+        val styleFilter = values[7] as SwimStyle?
+        val tab = values[8] as Int
+        @Suppress("UNCHECKED_CAST")
+        val sync = values[9] as Pair<Boolean, Boolean>
+
+        val filteredExercises = exercises.filter { item ->
+            val matchesQuery = query.isBlank() ||
+                    item.name.contains(query, ignoreCase = true) ||
+                    item.style.title.contains(query, ignoreCase = true)
+            val matchesStyle = styleFilter == null || item.style == styleFilter
+            matchesQuery && matchesStyle
+        }
+
+        val filteredGuides = guides.filter { guide ->
+            query.isBlank() ||
+                    guide.title.contains(query, ignoreCase = true) ||
+                    guide.category.contains(query, ignoreCase = true)
+        }
+
+        SwimAppUiState(
+            isProfileLoaded = true,
+            userProfile = profile,
+            draftProfile = draft,
+            exercises = filteredExercises,
+            guides = filteredGuides,
+            weeklyPlan = plan,
+            workoutLogs = logs,
+            searchQuery = query,
+            selectedStyleFilter = styleFilter,
+            catalogTabIndex = tab,
+            isSyncing = sync.first,
+            isOnline = sync.second
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SwimAppUiState()
+    )
+
+    init {
+        refreshData()
+    }
+
+    fun refreshData() {
+        viewModelScope.launch {
+            _syncState.update { it.copy(first = true) }
+            val result = repository.refresh()
+            _syncState.value = Pair(false, result.isSuccess)
+        }
+    }
+
+    fun updateGoal(goal: SwimGoal) {
+        _draftProfile.update { it.copy(goal = goal) }
+    }
+
+    fun updateDifficulty(difficulty: Difficulty) {
+        _draftProfile.update { it.copy(difficulty = difficulty) }
+    }
+
+    fun updatePoolLength(length: Int) {
+        _draftProfile.update { it.copy(poolLengthMeters = length) }
+    }
+
+    fun toggleEquipment(item: String) {
+        _draftProfile.update { current ->
+            val updated = if (item in current.equipment) {
+                current.equipment - item
+            } else {
+                current.equipment + item
+            }
+            current.copy(equipment = updated)
+        }
+    }
+
+    fun clearEquipment() {
+        _draftProfile.update { it.copy(equipment = emptyList()) }
+    }
+
+    fun updatePauseDuration(pause: PauseDuration) {
+        _draftProfile.update { it.copy(pauseDuration = pause) }
+    }
+
+    fun updateSessionsPerWeek(sessions: Int) {
+        _draftProfile.update { it.copy(sessionsPerWeek = sessions) }
+    }
+
+    fun completeOnboarding(onDone: () -> Unit) {
+        viewModelScope.launch {
+            repository.saveProfileAndGeneratePlan(_draftProfile.value)
+            onDone()
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun onStyleFilterChange(style: SwimStyle?) {
+        _selectedStyle.value = style
+    }
+
+    fun onCatalogTabChange(index: Int) {
+        _catalogTab.value = index
+    }
+
+    fun toggleWorkoutCompleted(workout: PlannedWorkout) {
+        viewModelScope.launch {
+            val newState = !workout.isCompleted
+            repository.setWorkoutCompleted(workout.id, newState)
+            if (newState) {
+                repository.addWorkoutLog(
+                    title = workout.title,
+                    distanceMeters = workout.targetDistanceMeters,
+                    durationMinutes = workout.durationMinutes,
+                    style = SwimStyle.FREESTYLE,
+                    feeling = Feeling.NORMAL
+                )
+            }
+        }
+    }
+
+    fun addExerciseToPlan(exercise: SwimExercise) {
+        viewModelScope.launch {
+            repository.addExerciseToPlan(exercise)
+        }
+    }
+
+    fun logCustomWorkout(
+        distanceMeters: Int,
+        style: SwimStyle,
+        feeling: Feeling
+    ) {
+        viewModelScope.launch {
+            val title = when (style) {
+                SwimStyle.FREESTYLE -> "Вільне плавання (кроль)"
+                SwimStyle.BREASTSTROKE -> "Технічне тренування (брас)"
+                SwimStyle.BACKSTROKE -> "Плавання на спині"
+                SwimStyle.BREATHING -> "Робота над диханням"
+                SwimStyle.BUTTERFLY -> "Тренування батерфляєм"
+                SwimStyle.MEDLEY -> "Комплексне плавання"
+            }
+            val estimatedMinutes = (distanceMeters / 25).coerceAtLeast(10)
+            repository.addWorkoutLog(
+                title = title,
+                distanceMeters = distanceMeters,
+                durationMinutes = estimatedMinutes,
+                style = style,
+                feeling = feeling
+            )
+        }
+    }
+}
+
+// ==================== айл: OnboardingScreens.kt ====================
+package com.example.swimapp.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import com.example.swimapp.ui.figma.*
+
+@Composable
+fun OnboardingFlow(
+    uiState: SwimAppUiState,
+    viewModel: MainViewModel,
+    onFinished: () -> Unit
+) {
+    var step by remember { mutableIntStateOf(0) }
+    val draft = uiState.draftProfile
+
+    BackHandler(enabled = step > 0) {
+        step -= 1
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.White
+    ) {
+        when (step) {
+            0 -> Greeting_Screen(
+                onStartClick = { step = 1 }
+            )
+
+            1 -> Choice_1(
+                selectedGoal = draft.goal,
+                onSelectGoal = { viewModel.updateGoal(it) },
+                onNextClick = { step = 2 }
+            )
+
+            2 -> Choice_2(
+                selectedDifficulty = draft.difficulty,
+                onSelectDifficulty = { viewModel.updateDifficulty(it) },
+                onBackClick = { step = 1 },
+                onNextClick = { step = 3 }
+            )
+
+            3 -> Choice_3(
+                selectedPoolLength = draft.poolLengthMeters,
+                selectedEquipment = draft.equipment,
+                onSelectPoolLength = { viewModel.updatePoolLength(it) },
+                onToggleEquipment = { viewModel.toggleEquipment(it) },
+                onClearEquipment = { viewModel.clearEquipment() },
+                onBackClick = { step = 2 },
+                onNextClick = { step = 4 }
+            )
+
+            4 -> Choice_4(
+                selectedPause = draft.pauseDuration,
+                sessionsPerWeek = draft.sessionsPerWeek,
+                onSelectPause = { viewModel.updatePauseDuration(it) },
+                onSessionsChange = { viewModel.updateSessionsPerWeek(it) },
+                onBackClick = { step = 3 },
+                onNextClick = { step = 5 }
+            )
+
+            5 -> Ending(
+                profile = draft,
+                onBackClick = { step = 4 },
+                onFinishClick = {
+                    viewModel.completeOnboarding(onFinished)
+                }
+            )
+        }
+    }
+}
+
+// ==================== айл: Color.kt ====================
+package com.example.swimapp.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+val SwimBluePrimary = Color(0xFF0066CC)
+val SwimAquaSecondary = Color(0xFF00A8E8)
+val SwimIceContainer = Color(0xFFEFF6FF)
+val SwimIceSurface = Color(0xFFF8FAFC)
+val SwimBackground = Color(0xFFFFFFFF)
+val SwimTextPrimary = Color(0xFF0F172A)
+val SwimTextSecondary = Color(0xFF475569)
+val SwimOutline = Color(0xFFE2E8F0)
+val SwimSuccessGreen = Color(0xFF16A34A)
+val SwimSuccessContainer = Color(0xFFDCFCE7)
+
+// ==================== айл: Theme.kt ====================
+package com.example.swimapp.ui.theme
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+
+private val LightColorScheme = lightColorScheme(
+    primary = SwimBluePrimary,
+    onPrimary = Color.White,
+    primaryContainer = SwimIceContainer,
+    onPrimaryContainer = SwimBluePrimary,
+    secondary = SwimAquaSecondary,
+    onSecondary = Color.White,
+    secondaryContainer = SwimIceContainer,
+    onSecondaryContainer = SwimTextPrimary,
+    background = SwimBackground,
+    onBackground = SwimTextPrimary,
+    surface = SwimBackground,
+    onSurface = SwimTextPrimary,
+    surfaceVariant = SwimIceSurface,
+    onSurfaceVariant = SwimTextSecondary,
+    outline = SwimOutline,
+    outlineVariant = SwimOutline
+)
+
+@Composable
+fun SwimAppTheme(
+    content: @Composable () -> Unit
+) {
+    MaterialTheme(
+        colorScheme = LightColorScheme,
+        typography = Typography,
+        content = content
+    )
+}
+
+// ==================== айл: Type.kt ====================
+package com.example.swimapp.ui.theme
+
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
+// Set of Material typography styles to start with
+val Typography = Typography(
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.5.sp
+    )
+    /* Other default text styles to override
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = 0.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.5.sp
+    )
+    */
+)

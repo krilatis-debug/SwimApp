@@ -22,12 +22,28 @@ fun Exercise_Details(
 	onBackClick: () -> Unit,
 	onCompleteExercise: (SwimExercise) -> Unit
 ) {
-	val parsedSteps = remember(exercise.techniqueTips) {
-		val parts = exercise.techniqueTips
-			.split("\n", ". ")
-			.map { it.trim().trimEnd('.') }
-			.filter { it.isNotBlank() }
-		if (parts.isNotEmpty()) parts else listOf(exercise.techniqueTips)
+	val (parsedSteps, commonMistakes) = remember(exercise.techniqueTips) {
+		val mistakeRegex = Regex("""(?i)\bтипові\s+помилки\s*:\s*(.+)$""", RegexOption.DOT_MATCHES_ALL)
+		val match = mistakeRegex.find(exercise.techniqueTips)
+		val stepsSource = if (match != null) {
+			exercise.techniqueTips.substring(0, match.range.first).trim()
+		} else {
+			exercise.techniqueTips.trim()
+		}
+		val mistakesText = match?.groupValues?.get(1)?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() }
+
+		val parts = stepsSource
+			.split(Regex("""\r?\n+|(?<=[.!?;])\s+(?=\d+[\.\)]\s*)"""))
+			.map { line ->
+				line.trim()
+					.replace(Regex("""^\d+[\.\)]\s*"""), "")
+					.trimEnd('.')
+					.trim()
+			}
+			.filter { it.isNotBlank() && !it.matches(Regex("""^\d+$""")) }
+
+		val finalSteps = if (parts.isNotEmpty()) parts else listOf(stepsSource)
+		finalSteps to mistakesText
 	}
 
 	Column(
@@ -248,6 +264,32 @@ fun Exercise_Details(
 								modifier = Modifier.weight(1f)
 							)
 						}
+					}
+				}
+
+				if (!commonMistakes.isNullOrBlank()) {
+					Column(
+						modifier = Modifier
+							.padding(bottom = 16.dp)
+							.border(1.dp, Color(0xFFFDE68A), RoundedCornerShape(14.dp))
+							.clip(RoundedCornerShape(14.dp))
+							.fillMaxWidth()
+							.background(Color(0xFFFFFBEB))
+							.padding(14.dp)
+					) {
+						Text(
+							text = "Типові помилки",
+							color = Color(0xFFB45309),
+							fontSize = 14.sp,
+							fontWeight = FontWeight.Bold,
+							modifier = Modifier.padding(bottom = 4.dp)
+						)
+						Text(
+							text = commonMistakes,
+							color = Color(0xFF475569),
+							fontSize = 13.sp,
+							lineHeight = 19.sp
+						)
 					}
 				}
 
